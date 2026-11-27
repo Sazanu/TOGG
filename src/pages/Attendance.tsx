@@ -10,10 +10,11 @@ import { SERVICE_TYPES, prettyDate, shortDate, today } from '../lib/format';
 import type { Service } from '../lib/types';
 import AttendanceReports from './AttendanceReports';
 
-export function useServices(scope: string, max = 60) {
+export function useServices(scope: string, max = 60, enabled = true) {
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
+    if (!enabled) { setServices([]); setLoading(false); return; }
     setLoading(true);
     const base = collection(db, 'services');
     const q = scope === ALL
@@ -25,7 +26,7 @@ export function useServices(scope: string, max = 60) {
       setServices(list.slice(0, max));
       setLoading(false);
     }, (e) => { console.error('services', e); setLoading(false); });
-  }, [scope, max]);
+  }, [scope, max, enabled]);
   return { services, loading };
 }
 

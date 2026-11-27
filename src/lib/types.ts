@@ -21,6 +21,8 @@ export interface AppUser {
   /** Departments / cells given by the offices they hold (kept in step by the Leadership page). */
   officeDepartmentIds?: string[];
   officeCellIds?: string[];
+  /** Cells this person is the cell pastor of (from the office). */
+  pastorCellIds?: string[];
   active: boolean;
   createdAt?: unknown;
 }
@@ -50,6 +52,8 @@ export interface Department {
   autoRule?: 'single' | 'married' | null;
   /** 'charity' marks the Charity Foundation, which gets its own module. */
   kind?: 'charity' | null;
+  /** Which monthly report form the department uses (otherwise recognised from its name). */
+  reportForm?: 'general' | 'finance' | 'organising' | 'media' | 'children' | 'protocol' | 'evangelism' | 'music' | null;
   headMemberId?: string;
   assistantMemberId?: string;
 }
@@ -105,7 +109,7 @@ export interface CheckIn {
 }
 
 export type GivingType =
-  | 'tithe' | 'offering' | 'thanksgiving' | 'seed' | 'building' | 'missions' | 'welfare' | 'pledge' | 'project' | 'other';
+  | 'tithe' | 'offering' | 'thanksgiving' | 'seed' | 'building' | 'missions' | 'welfare' | 'pledge' | 'project' | 'partnership' | 'other';
 export type PaymentMethod = 'cash' | 'momo' | 'bank' | 'cheque' | 'card';
 
 export interface Gift {
@@ -150,6 +154,10 @@ export interface Cell {
   leaderName: string;
   leaderPhone: string;
   leaderMemberId?: string;
+  /** Cell pastor: oversees the cell, sees its money and writes the cell pastor report. */
+  pastorMemberId?: string;
+  pastorName?: string;
+  pastorPhone?: string;
   location: string;
   meetingDay: string;
   meetingTime: string;
@@ -199,6 +207,8 @@ export interface DeptReport {
   lines: BudgetLine[];
   // plan
   activities: PlannedActivity[];
+  /** Department-specific lines (finance, organising, media…). */
+  extra?: Record<string, string | number>;
   submittedByName: string;
   reviewComment: string;
   reviewedByName: string;
@@ -401,7 +411,7 @@ export interface CellLogRow {
   sunday: boolean[];  // weeks 1-5
   weekday: boolean[]; // weeks 1-5
 }
-export interface CellMeetingWeek { date: string; attendance: number; offering: number }
+export interface CellMeetingWeek { date: string; attendance: number; offering: number; startTime?: string; endTime?: string }
 /** One month of the cell leaders' log book (TOGG paper form). id = {cellId}_{YYYY-MM} */
 export interface CellLog {
   id: string;
@@ -410,7 +420,9 @@ export interface CellLog {
   month: string;
   leaderName: string;
   rows: CellLogRow[];
-  meetings: CellMeetingWeek[]; // WK1-WK5
+  meetings: CellMeetingWeek[]; // one per cell meeting held
+  /** How many cell meetings, Sunday services and weekday services were held this month (columns in the book). */
+  held?: { cell: number; sunday: number; weekday: number };
   updatedByName?: string;
 }
 
@@ -425,7 +437,7 @@ export interface Reminder {
   done: boolean;
 }
 
-export type OnlinePurpose = 'tithe' | 'offering' | 'thanksgiving' | 'seed' | 'project' | 'welfare' | 'charity' | 'building' | 'missions';
+export type OnlinePurpose = 'tithe' | 'offering' | 'thanksgiving' | 'seed' | 'project' | 'welfare' | 'charity' | 'building' | 'missions' | 'partnership';
 /** A Paystack payment started on the public Give page. id = Paystack reference. Confirmed only by the server. */
 export interface OnlineGift {
   id: string;

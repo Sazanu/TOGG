@@ -29,7 +29,7 @@ export default function Users() {
     const m = memberById.get(params.get('member') ?? '');
     if (!m) return undefined;
     const depts = deptTree.filter(({ dept }) => dept.headMemberId === m.id || dept.assistantMemberId === m.id).map(({ dept }) => dept.id);
-    const myCells = cells.filter((c) => c.leaderMemberId === m.id).map((c) => c.id);
+    const myCells = cells.filter((c) => c.leaderMemberId === m.id || c.pastorMemberId === m.id).map((c) => c.id);
     const pos = m.positions ?? [];
     const role: Role = pos.includes('Head Pastor') ? 'head_pastor' : pos.includes('Associate Pastor') ? 'associate_pastor' : pos.includes('Pastor') ? 'branch_pastor'
       : depts.length ? 'dept_leader' : myCells.length ? 'cell_leader' : 'secretary';
@@ -139,6 +139,7 @@ function UserForm({ user, onClose, all, prefill }: { user: AppUser | null; onClo
       cellIds: leads ? [...new Set([...cellIds.filter((c) => cells.find((x) => x.id === c)?.branchId === branchId), ...offices.cellIds])] : [],
       officeDepartmentIds: leads ? offices.departmentIds : [],
       officeCellIds: leads ? offices.cellIds : [],
+      pastorCellIds: leads ? offices.pastorCellIds ?? [] : [],
       memberId,
       active: role === 'pending' ? false : active,
       revoked: role === 'head_pastor' ? [] : revoked.filter((a) => areasForRole(role).includes(a)),

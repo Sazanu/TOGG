@@ -5,9 +5,10 @@ import { ChevronLeft, ChevronRight, Download, Landmark, Plus, Printer, Settings2
 import { Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Spinner, Stat, Textarea, cx, errorText, useToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
-import { COLLECTION_LINES, DEFAULT_REMIT, lineLabel, remitLines, summarize, weekOf, type RemitSettings } from '../lib/collections';
+import { COLLECTION_LINES, DEFAULT_REMIT, lineLabel, normKey, normLines, remitLines, summarize, weekOf, type RemitSettings } from '../lib/collections';
 import { ExpenseEditor, LineBalanceTable, RemitChooser, expenseProblems } from '../components/Finance';
 import type { Expense } from '../lib/types';
+import { useAccounts } from '../lib/ledger';
 import { downloadExcel } from '../lib/csv';
 import { db } from '../lib/firebase';
 import { SERVICE_TYPES, isoDate, money, prettyDate, today } from '../lib/format';
@@ -120,7 +121,8 @@ function CollectionForm({ item, remit, onClose }: { item: Collection | null; rem
   const { profile } = useAuth();
   const { branches, scope } = useData();
   const toast = useToast();
-  const [d, setD] = useState<Omit<Collection, 'id'>>(() => item ?? {
+  const { accounts } = useAccounts();
+  const [d, setD] = useState<Omit<Collection, 'id'>>(() => item ? { ...item, lines: normLines(item.lines), remitLines: item.remitLines?.map(normKey), expenses: (item.expenses ?? []).map((e) => ({ ...e, source: normKey(e.source) })) } : {
     branchId: profile?.branchId ?? (scope !== ALL ? scope : branches[0]?.id ?? ''), date: today(), serviceType: SERVICE_TYPES[0], title: '',
     lines: {}, expenses: [], countedBy: '', notes: '',
   });
@@ -172,7 +174,7 @@ function CollectionForm({ item, remit, onClose }: { item: Collection | null; rem
           <h3 className="mb-2 text-sm font-semibold text-stone-800">Expenses — and which offering each one is taken from</h3>
           <div className="space-y-2">
             {d.expenses.map((x, i) => (
-              <ExpenseEditor key={i} e={x} c={d} remit={remit}
+              <ExpenseEditor key={i} e={x} c={d} remit={remit} accounts={accounts}
                 onChange={(e) => setD({ ...d, expenses: d.expenses.map((y, j) => (j === i ? e : y)) })}
                 onRemove={() => setD({ ...d, expenses: d.expenses.filter((_, j) => j !== i) })} />
             ))}

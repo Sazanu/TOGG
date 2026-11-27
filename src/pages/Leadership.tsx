@@ -68,7 +68,7 @@ export default function Leadership() {
     } });
   }
   // Access follows office: the person who gets the office gets the access; the one who leaves it loses it.
-  async function followOffice(before: string | undefined, after: string | undefined, removed: { departmentIds: string[]; cellIds: string[] }) {
+  async function followOffice(before: string | undefined, after: string | undefined, removed: { departmentIds: string[]; cellIds: string[]; pastorCellIds?: string[] }) {
     if (!isGlobal(profile?.role)) return;
     try {
       const n = await syncOfficeAccess([before, after], removed);
@@ -84,6 +84,11 @@ export default function Leadership() {
     await run(() => updateDoc(doc(db, 'departments', deptId), data), m ? `${label(m)} set as ${which}.` : 'Removed.');
     await followOffice(before, m?.id, { departmentIds: deptWithChildren(deptId), cellIds: [] });
   }
+  async function setCellPastor(cellId: string, m: Member | null) {
+    const before = cells.find((c) => c.id === cellId)?.pastorMemberId;
+    await run(() => updateDoc(doc(db, 'cells', cellId), { pastorMemberId: m?.id ?? '', pastorName: m ? label(m) : '', pastorPhone: m?.phone ?? '' }), m ? `${label(m)} is now the cell pastor.` : 'Removed.');
+    await followOffice(before, m?.id, { departmentIds: [], cellIds: [cellId], pastorCellIds: [cellId] });
+  }
   async function setCellLeader(cellId: string, m: Member | null) {
     const before = cells.find((c) => c.id === cellId)?.leaderMemberId;
     await run(() => updateDoc(doc(db, 'cells', cellId), { leaderMemberId: m?.id ?? '', leaderName: m ? label(m) : '', leaderPhone: m?.phone ?? '' }), m ? `${label(m)} now leads the cell.` : 'Removed.');
@@ -97,6 +102,7 @@ export default function Leadership() {
     members.forEach((m) => (m.positions ?? []).forEach((p) => add(m.id, p)));
     deptTree.forEach(({ dept }) => { add(dept.headMemberId, `Head of ${dept.name}`); add(dept.assistantMemberId, `Assistant, ${dept.name}`); });
     cells.forEach((c) => add(c.leaderMemberId, `Cell leader: ${c.name}`));
+    cells.forEach((c) => add(c.pastorMemberId, `Cell pastor: ${c.name}`));
     return [...map.values()].sort((a, b) => b.roles.length - a.roles.length);
   }, [members, deptTree, cells, memberById]);
 
@@ -182,11 +188,14 @@ export default function Leadership() {
             <ul className="divide-y divide-stone-100">
               {cells.map((c) => {
                 const cur = c.leaderMemberId ? memberById.get(c.leaderMemberId) : undefined;
+                const pas = c.pastorMemberId ? memberById.get(c.pastorMemberId) : undefined;
                 return (
-                  <li key={c.id} className="flex items-center gap-3 px-5 py-3 text-sm">
+                  <li key={c.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                     <Link to={`/cells/${c.id}`} className="w-56 font-medium text-stone-900 hover:text-royal-700">{c.name}<div className="text-xs font-normal text-stone-500">{branchName(c.branchId)}</div></Link>
                     <span className="flex-1">{cur ? label(cur) : c.leaderName ? <span className="text-stone-500">{c.leaderName} <span className="text-xs">(not linked)</span></span> : <span className="text-stone-300">No leader</span>}</span>
                     {editCells && <Button size="sm" variant="ghost" onClick={() => setPicking({ title: `Leader of ${c.name}`, onPick: async (m) => { await setCellLeader(c.id, m); setPicking(null); } })}>{cur || c.leaderName ? 'Change' : 'Choose'}</Button>}
+                    <span className="w-full sm:w-auto sm:flex-1 text-xs text-stone-500">Cell pastor: <b className="text-stone-800">{pas ? label(pas) : c.pastorName || '—'}</b></span>
+                    {editCells && <Button size="sm" variant="ghost" onClick={() => setPicking({ title: `Cell pastor of ${c.name}`, onPick: async (m) => { await setCellPastor(c.id, m); setPicking(null); } })}>{pas || c.pastorName ? 'Change pastor' : 'Choose pastor'}</Button>}
                   </li>
                 );
               })}
@@ -228,6 +237,7 @@ export function MemberRoles({ m }: { m: Member }) {
     ...deptTree.filter(({ dept }) => dept.headMemberId === m.id).map(({ dept }) => `Head of ${dept.name}`),
     ...deptTree.filter(({ dept }) => dept.assistantMemberId === m.id).map(({ dept }) => `Assistant, ${dept.name}`),
     ...cells.filter((c) => c.leaderMemberId === m.id).map((c) => `Cell leader: ${c.name}`),
+    ...cells.filter((c) => c.pastorMemberId === m.id).map((c) => `Cell pastor: ${c.name}`),
   ];
   if (!roles.length) return null;
   return <div className="flex flex-wrap gap-1">{roles.map((r) => <Badge key={r} color={/Pastor/.test(r) ? 'gold' : /Cell/.test(r) ? 'blue' : 'royal'}>{r}</Badge>)}</div>;

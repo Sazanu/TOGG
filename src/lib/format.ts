@@ -47,7 +47,8 @@ export const MONTHS = [
 
 export const GIVING_TYPES: { value: GivingType; label: string }[] = [
   { value: 'tithe', label: 'Tithe' },
-  { value: 'offering', label: 'Offering' },
+  { value: 'offering', label: 'Kingdom offering' },
+  { value: 'partnership', label: "Partnership (Pastor's office)" },
   { value: 'thanksgiving', label: 'Thanksgiving' },
   { value: 'seed', label: 'Seed / First fruit' },
   { value: 'building', label: 'Building fund' },

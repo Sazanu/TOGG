@@ -129,7 +129,7 @@ const GRANT_CAPS: Partial<Record<Area, Capability[]>> = {
   cells: ['members.read', 'cells.view', 'cells.manage'],
   sms: ['sms.send'],
 };
-export function setUserExtras(p: { departmentIds?: string[]; cellIds?: string[]; granted?: string[] } | null) {
+export function setUserExtras(p: { departmentIds?: string[]; cellIds?: string[]; pastorCellIds?: string[]; granted?: string[] } | null) {
   extras = new Set<Capability>([
     ...((p?.departmentIds?.length ?? 0) > 0 ? DEPT_CAPS : []), ...((p?.cellIds?.length ?? 0) > 0 ? CELL_CAPS : []),
     ...(p?.granted ?? []).flatMap((a) => GRANT_CAPS[a as Area] ?? []),

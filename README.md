@@ -40,6 +40,20 @@ The church management system for **Throne of God's Grace Ministries**: one churc
 - **Cell leaders' log book**, following the TOGG paper form: the member list, CM / UCV / ECV status, weekly ticks for cell meetings, Sunday services and weekday services, and the weekly meeting table (date, attendance, offering) with average and total rows. It can be printed.
 - **Notification bell** for everyone: personal reminders, the Head Pastor's attention items, new prayer requests and reports to review. It **plays a sound and shows a pop-up** when something new arrives, like WhatsApp Web.
 
+### Accounts, cell pastors, office, busing (latest)
+- **Accounts & expenses:** every place money is kept is an account. That covers each service offering, each cell, the Pastor's office, welfare, project and individual giving, and **any account you add** (e.g. Building fund).
+  - Money in is counted automatically from services, cell log books and Giving. Anything else is recorded by hand.
+  - Expenses can come from any account and may take it below zero.
+  - **Opening balance** starts an account afresh from a known figure (older entries are ignored), which suits unreliable old books. There are also adjustments, transfers and monthly budgets.
+  - General offering is now part of **Kingdom offering**.
+- **Cell log book:** the columns follow how many cell meetings, Sundays and weekday services were *held*. Each person and each meeting has totals instead of averages. Cell, Sunday and weekday attendance are measured separately. The meeting sheet has start and end times.
+- **Cell pastors** (Leadership → Cell leaders → Choose pastor): they see their cells' **money and budget** (e.g. transport) and write a monthly **cell pastor report** built from the log books. Cell leaders do not see the money.
+- **Tithe tally:** compares the tithe counted at each service with the tithes recorded against members' names.
+- **Pastor's office:** money received, expenses, budget, **partners**, a public partnership form (`/partner`) and a payment link (`/pay?for=partnership`).
+- **Department reports differ by department:** Finance, Organising, Media, Children, Protocol, Evangelism, Music. **Organising keeps a printable inventory register** of church property and its condition.
+- **Busing:** buses, routes and pickup points, riders added from cells, trips with fuel recorded as a transport expense, and SMS to riders.
+- **Projects** shows every project with totals. The public `/give` page lists them all. **The dashboard was redesigned**, and every tile and widget opens its page.
+
 ### Expenses, offices and access
 - **Expenses & offerings page:** every expense records which service's offering it was taken from (e.g. Kingdom offering of Sunday 16th), plus the details, who was paid and who approved it. An offering can't be overspent. Each service also records which offerings the **30%** comes from. A table shows, for each offering, collected − 30% − expenses = left. Service finance rows open a details page.
 - **Access follows office:** link a login to the person's member record (Users → *Linked member record*, or *Login access* from Leadership). The departments they head and the cells they lead then give access automatically. When the office passes to someone else, that access is removed.

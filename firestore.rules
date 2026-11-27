@@ -112,7 +112,7 @@ service cloud.firestore {
 
       allow update: if isGlobal() && request.auth.uid != uid
         && validAccess(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'branchId', 'departmentIds', 'cellIds', 'active', 'revoked', 'granted', 'memberId', 'officeDepartmentIds', 'officeCellIds'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'branchId', 'departmentIds', 'cellIds', 'active', 'revoked', 'granted', 'memberId', 'officeDepartmentIds', 'officeCellIds', 'pastorCellIds'])
         && (isHead() || !(resource.data.role in ['head_pastor', 'associate_pastor']));
 
       allow delete: if isHead() && request.auth.uid != uid;
@@ -232,9 +232,10 @@ service cloud.firestore {
         && ref.matches('TOGG-[A-Z0-9-]{8,40}')
         && request.resource.data.status == 'pending' && request.resource.data.currency == 'GHS'
         && request.resource.data.amount is number && request.resource.data.amount >= 1 && request.resource.data.amount <= 100000
-        && request.resource.data.purpose in ['tithe', 'offering', 'thanksgiving', 'seed', 'project', 'welfare', 'charity', 'building', 'missions']
+        && request.resource.data.purpose in ['tithe', 'offering', 'thanksgiving', 'seed', 'project', 'welfare', 'charity', 'building', 'missions', 'partnership']
         && request.resource.data.projectId is string && request.resource.data.branchId is string
-        && exists(/databases/$(database)/documents/branches/$(request.resource.data.branchId))
+        && (exists(/databases/$(database)/documents/branches/$(request.resource.data.branchId))
+            || (request.resource.data.purpose == 'partnership' && request.resource.data.branchId == 'office'))
         && request.resource.data.name is string && request.resource.data.name.size() <= 80
         && request.resource.data.phone is string && request.resource.data.phone.size() <= 30
         && request.resource.data.phoneKey is string && request.resource.data.phoneKey.size() <= 15
@@ -267,8 +268,8 @@ service cloud.firestore {
       function cellOf() { return id.split('_')[0]; }
       function branchOf() { return cellData(cellOf()).branchId; }
       function okLog(d) { return d.cellId == cellOf() && d.month == id.split('_')[1] && d.branchId == branchOf() && d.rows is list && d.meetings is list; }
-      allow get: if canCells(branchOf()) || myCell(branchOf(), cellOf());
-      allow list: if canCells(resource.data.branchId) || myCell(resource.data.branchId, resource.data.cellId);
+      allow get: if canCells(branchOf()) || myCell(branchOf(), cellOf()) || canGiving(branchOf());
+      allow list: if canCells(resource.data.branchId) || myCell(resource.data.branchId, resource.data.cellId) || canGiving(resource.data.branchId);
       allow create, update: if (canCells(branchOf()) || myCell(branchOf(), cellOf())) && okLog(request.resource.data);
       allow delete: if canCells(branchOf());
     }
@@ -353,6 +354,87 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if activeUser();
       allow write: if isGlobal();
+    }
+    // Accounts the church added itself (Building fund, Youth account…): finance staff may add them.
+    match /settings/accounts {
+      allow read: if activeUser();
+      allow write: if isGlobal() || canGiving(me().get('branchId', ''));
+    }
+
+    // ---------- church accounts: money in by hand, expenses from any account, budgets ----------
+    // The Pastor's office keeps its books under branchId 'office' (Head / Associate Pastor only).
+    // A cell pastor handles the money of the cells they oversee (account 'cell:<cellId>').
+    function cellPastorOf(acct) { return acct is string && acct.matches('cell:.+') && acct.split(':')[1] in me().get('pastorCellIds', []); }
+    function canMoney(b, acct) { return canGiving(b) || (activeUser() && b is string && me().branchId == b && cellPastorOf(acct)); }
+    match /ledger/{id} {
+      allow read, delete: if canMoney(resource.data.branchId, resource.data.account);
+      allow create, update: if canMoney(request.resource.data.branchId, request.resource.data.account)
+        && request.resource.data.kind in ['income', 'opening', 'adjustment']
+        && request.resource.data.amount is number && request.resource.data.date is string && request.resource.data.account is string;
+    }
+    match /expenses/{id} {
+      // a bus trip's fuel can be recorded by whoever records the trip
+      function busFuel(d) {
+        return d.get('ref', '') is string && d.get('ref', '').matches('bus:.+') && d.category == 'Transport'
+          && (canAttendance(d.branchId) || canCells(d.branchId));
+      }
+      allow read, delete: if canMoney(resource.data.branchId, resource.data.account);
+      allow create, update: if (canMoney(request.resource.data.branchId, request.resource.data.account) || busFuel(request.resource.data))
+        && request.resource.data.amount is number && request.resource.data.amount >= 0
+        && request.resource.data.date is string && request.resource.data.account is string;
+    }
+    match /budgets/{id} {
+      allow read, delete: if canMoney(resource.data.branchId, resource.data.account);
+      allow create, update: if canMoney(request.resource.data.branchId, request.resource.data.account) && request.resource.data.amount is number;
+    }
+
+    // ---------- Pastor's office partners (public sign-up form) ----------
+    match /partners/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'email', 'amount', 'frequency', 'support', 'message', 'status', 'branchId', 'createdAt'])
+        && request.resource.data.status == 'new' && request.resource.data.branchId == 'office'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 30
+        && request.resource.data.email is string && request.resource.data.email.size() <= 120
+        && request.resource.data.amount is number && request.resource.data.amount >= 0 && request.resource.data.amount <= 1000000
+        && request.resource.data.frequency in ['Monthly', 'Quarterly', 'Yearly', 'One-time']
+        && request.resource.data.support is string && request.resource.data.support.size() <= 40
+        && request.resource.data.message is string && request.resource.data.message.size() <= 500
+        && request.resource.data.createdAt == request.time;
+      allow create: if isGlobal();
+      allow read, update, delete: if isGlobal();
+    }
+
+    // ---------- cell pastors' monthly reports (id = <uid>_<YYYY-MM>) ----------
+    match /cellPastorReports/{id} {
+      function owner() { return signedIn() && id.split('_')[0] == request.auth.uid; }
+      allow read: if owner() || hasRole(resource.data.branchId, ['branch_pastor']);
+      allow create, update: if owner() && activeUser() && me().get('pastorCellIds', []).size() > 0
+        && request.resource.data.uid == request.auth.uid && request.resource.data.status in ['draft', 'submitted']
+        && (resource == null || resource.data.status != 'reviewed');
+      allow update: if hasRole(resource.data.branchId, ['branch_pastor'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNote'])
+        && request.resource.data.status == 'reviewed';
+    }
+
+    // ---------- inventory register (Organising department) ----------
+    match /inventory/{id} {
+      function invOk(d) { return canSignups(d.branchId) || (activeUser() && me().branchId == d.branchId && d.departmentId in myDepts()); }
+      allow read, delete: if invOk(resource.data);
+      allow create, update: if invOk(request.resource.data) && request.resource.data.name is string && request.resource.data.quantity is number;
+    }
+
+    // ---------- busing ----------
+    match /buses/{id} {
+      allow read, delete: if canAttendance(resource.data.branchId) || canCells(resource.data.branchId);
+      allow create, update: if canAttendance(request.resource.data.branchId) || canCells(request.resource.data.branchId);
+    }
+    match /busRoutes/{id} {
+      allow read, delete: if canAttendance(resource.data.branchId) || canCells(resource.data.branchId);
+      allow create, update: if canAttendance(request.resource.data.branchId) || canCells(request.resource.data.branchId);
+    }
+    match /busTrips/{id} {
+      allow read, delete: if canAttendance(resource.data.branchId) || canCells(resource.data.branchId);
+      allow create, update: if canAttendance(request.resource.data.branchId) || canCells(request.resource.data.branchId);
     }
     // MoMo number, payment link, bank details: shown on the public giving / project / charity pages.
     match /settings/payments {

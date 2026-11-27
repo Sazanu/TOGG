@@ -7,9 +7,9 @@ declare global {
 }
 
 export const PURPOSES: { value: OnlinePurpose; label: string }[] = [
-  { value: 'tithe', label: 'Tithe' }, { value: 'offering', label: 'Offering' }, { value: 'thanksgiving', label: 'Thanksgiving' },
+  { value: 'tithe', label: 'Tithe' }, { value: 'offering', label: 'Kingdom offering' }, { value: 'thanksgiving', label: 'Thanksgiving' },
   { value: 'seed', label: 'Seed / first fruit' }, { value: 'project', label: 'Church project' }, { value: 'building', label: 'Building fund' },
-  { value: 'missions', label: 'Missions' }, { value: 'welfare', label: 'Welfare dues' }, { value: 'charity', label: 'Charity foundation' },
+  { value: 'missions', label: 'Missions' }, { value: 'welfare', label: 'Welfare dues' }, { value: 'charity', label: 'Charity foundation' }, { value: 'partnership', label: "Partnership (Pastor's office)" },
 ];
 
 export function loadPaystack(): Promise<void> {

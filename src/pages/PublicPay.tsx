@@ -63,7 +63,7 @@ export default function PublicPay() {
     try {
       await loadPaystack();
       await setDoc(doc(db, 'onlineGifts', reference), {
-        purpose: d.purpose, projectId: d.purpose === 'project' ? d.projectId : '', branchId: d.branchId, name: d.name.trim().slice(0, 80),
+        purpose: d.purpose, projectId: d.purpose === 'project' ? d.projectId : '', branchId: d.purpose === 'partnership' ? 'office' : d.branchId, name: d.name.trim().slice(0, 80),
         phone: d.phone.trim().slice(0, 30), phoneKey: phoneKey(d.phone), email: d.email.trim().slice(0, 120), amount, currency: 'GHS', status: 'pending', createdAt: serverTimestamp(),
       });
       setRef(reference); setStage('paying');
@@ -123,7 +123,7 @@ export default function PublicPay() {
                 {d.purpose === 'project' && (
                   <Field label="Project"><Select required value={d.projectId} onChange={(e) => set('projectId', e.target.value)}><option value="">Choose…</option>{projects.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</Select></Field>
                 )}
-                <Field label="Branch"><Select required value={d.branchId} onChange={(e) => set('branchId', e.target.value)}><option value="">Choose your branch…</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>
+                {d.purpose !== 'partnership' && <Field label="Branch"><Select required value={d.branchId} onChange={(e) => set('branchId', e.target.value)}><option value="">Choose your branch…</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Your name"><Input required maxLength={80} value={d.name} onChange={(e) => set('name', e.target.value)} /></Field>
                   <Field label="Phone"><Input required maxLength={30} inputMode="tel" value={d.phone} onChange={(e) => set('phone', e.target.value)} placeholder="024…" /></Field>

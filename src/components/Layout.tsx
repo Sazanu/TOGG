@@ -2,7 +2,7 @@ import { Suspense, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import {
-  Activity, Building2, Crown, Landmark, CalendarCheck, ClipboardList, CreditCard, Database, HandCoins, HandHeart, Hammer, HeartHandshake, Home, Inbox, LayoutDashboard, LogOut, Menu, MessageCircleHeart, MessageSquare, Network, Receipt, ShieldCheck, Users, Wallet, X,
+  Activity, Boxes, Briefcase, Building2, Bus, Crown, Landmark, CalendarCheck, ClipboardList, CreditCard, Database, HandCoins, HandHeart, Hammer, HeartHandshake, Home, Inbox, LayoutDashboard, LogOut, Menu, MessageCircleHeart, MessageSquare, Network, Receipt, ShieldCheck, Users, Wallet, X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
@@ -13,9 +13,9 @@ import { useCanCharity } from '../pages/Charity';
 import { NotificationBell } from './Notifications';
 import { SmsPump } from './SmsPump';
 
-interface NavItem { to: string; label: string; icon: ReactNode; cap?: Capability; section: string; charity?: boolean }
+export interface NavItem { to: string; label: string; icon: ReactNode; cap?: Capability; section: string; charity?: boolean }
 
-const NAV: NavItem[] = [
+export const NAV: NavItem[] = [
   { section: '', to: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-5 w-5" /> },
   { section: 'People', to: '/members', label: 'Members', icon: <Users className="h-5 w-5" />, cap: 'members.list' },
   { section: 'People', to: '/leadership', label: 'Leadership & roles', icon: <Crown className="h-5 w-5" />, cap: 'members.list' },
@@ -23,12 +23,15 @@ const NAV: NavItem[] = [
   { section: 'People', to: '/attendance', label: 'Attendance', icon: <CalendarCheck className="h-5 w-5" />, cap: 'attendance.write' },
   { section: 'People', to: '/prayer-requests', label: 'Prayer & testimonies', icon: <MessageCircleHeart className="h-5 w-5" />, cap: 'prayer.view' },
   { section: 'Money', to: '/service-finance', label: 'Service finance', icon: <Landmark className="h-5 w-5" />, cap: 'giving.read' },
-  { section: 'Money', to: '/expenses', label: 'Expenses & offerings', icon: <Receipt className="h-5 w-5" />, cap: 'giving.read' },
+  { section: 'Money', to: '/pastors-office', label: "Pastor's office", icon: <Briefcase className="h-5 w-5" />, cap: 'data.manage' },
+  { section: 'Money', to: '/expenses', label: 'Accounts & expenses', icon: <Receipt className="h-5 w-5" />, cap: 'giving.read' },
   { section: 'Money', to: '/tithes', label: 'Tithes', icon: <Wallet className="h-5 w-5" />, cap: 'giving.read' },
   { section: 'Money', to: '/giving', label: 'Giving & offerings', icon: <HandCoins className="h-5 w-5" />, cap: 'giving.read' },
   { section: 'Money', to: '/welfare', label: 'Welfare', icon: <HandHeart className="h-5 w-5" />, cap: 'giving.read' },
   { section: 'Money', to: '/projects', label: 'Projects', icon: <Hammer className="h-5 w-5" />, cap: 'giving.read' },
   { section: 'Ministry', to: '/departments', label: 'Departments', icon: <Network className="h-5 w-5" />, cap: 'departments.view' },
+  { section: 'Ministry', to: '/busing', label: 'Busing', icon: <Bus className="h-5 w-5" />, cap: 'attendance.write' },
+  { section: 'Ministry', to: '/inventory', label: 'Inventory', icon: <Boxes className="h-5 w-5" />, cap: 'departments.view' },
   { section: 'Ministry', to: '/reports', label: 'Dept. reports', icon: <ClipboardList className="h-5 w-5" />, cap: 'reports.view' },
   { section: 'Ministry', to: '/cells', label: 'Cells & growth', icon: <Home className="h-5 w-5" />, cap: 'cells.view' },
   { section: 'Ministry', to: '/charity', label: 'Charity Foundation', icon: <HeartHandshake className="h-5 w-5" />, charity: true },

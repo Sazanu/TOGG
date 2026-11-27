@@ -37,6 +37,7 @@ const Welfare = lazy(() => import('./pages/Welfare'));
 const Projects = lazy(() => import('./pages/Projects'));
 const ProjectDetail = lazy(() => import('./pages/Projects').then((x) => ({ default: x.ProjectDetail })));
 const PublicProject = lazy(() => import('./pages/Projects').then((x) => ({ default: x.PublicProject })));
+const PublicProjects = lazy(() => import('./pages/Projects').then((x) => ({ default: x.PublicProjects })));
 const Charity = lazy(() => import('./pages/Charity'));
 const PublicCharity = lazy(() => import('./pages/Charity').then((x) => ({ default: x.PublicCharity })));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -45,6 +46,12 @@ const Status = lazy(() => import('./pages/Status'));
 const ServiceFinance = lazy(() => import('./pages/ServiceFinance'));
 const CollectionDetail = lazy(() => import('./pages/ServiceFinance').then((x) => ({ default: x.CollectionDetail })));
 const Expenses = lazy(() => import('./pages/Expenses'));
+const CellPastorReport = lazy(() => import('./pages/CellPastorReport'));
+const TitheTally = lazy(() => import('./pages/TitheTally'));
+const PastorsOffice = lazy(() => import('./pages/PastorsOffice'));
+const PublicPartner = lazy(() => import('./pages/PublicPartner'));
+const Inventory = lazy(() => import('./pages/Inventory'));
+const Busing = lazy(() => import('./pages/Busing'));
 const Leadership = lazy(() => import('./pages/Leadership'));
 const Station = lazy(() => import('./pages/Station'));
 const PublicHere = lazy(() => import('./pages/PublicHere'));
@@ -111,12 +118,17 @@ function Private() {
           <Route path="registrations" element={<Guard cap="registrations.manage"><Registrations /></Guard>} />
           <Route path="branches" element={<Guard cap="branches.manage"><Branches /></Guard>} />
           <Route path="departments" element={<Guard cap="departments.view"><Departments /></Guard>} />
+          <Route path="busing" element={<Guard cap="attendance.write"><Busing /></Guard>} />
+          <Route path="inventory" element={<Guard cap="departments.view"><Inventory /></Guard>} />
           <Route path="departments/:id" element={<Guard cap="departments.view"><DepartmentDetail /></Guard>} />
           <Route path="tithes" element={<Guard cap="giving.read"><Tithes /></Guard>} />
+          <Route path="tithe-tally" element={<Guard cap="giving.read"><TitheTally /></Guard>} />
+          <Route path="pastors-office" element={<Guard cap="data.manage"><PastorsOffice /></Guard>} />
           <Route path="reports" element={<Guard cap="reports.view"><Reports /></Guard>} />
           <Route path="reports/edit" element={<Guard cap="reports.view"><ReportEditor /></Guard>} />
           <Route path="cells" element={<Guard cap="cells.view"><Cells /></Guard>} />
           <Route path="cells/:id" element={<Guard cap="cells.view"><CellDetail /></Guard>} />
+          <Route path="cell-pastor-report" element={<Guard cap="cells.view"><CellPastorReport /></Guard>} />
           <Route path="messages" element={<Guard cap="sms.send"><Messages /></Guard>} />
           <Route path="database" element={<Guard cap="data.manage"><Database /></Guard>} />
           <Route path="users" element={<Guard cap="users.manage"><Users /></Guard>} />
@@ -142,6 +154,8 @@ export default function App() {
             <Route path="/prayer" element={<PublicPrayer />} />
             <Route path="/here/:serviceId" element={<PublicHere />} />
             <Route path="/pay" element={<PublicPay />} />
+            <Route path="/partner" element={<PublicPartner />} />
+            <Route path="/give" element={<PublicProjects />} />
             <Route path="/give/:id" element={<PublicProject />} />
             <Route path="/charity-give" element={<PublicCharity />} />
             <Route path="/*" element={<Private />} />

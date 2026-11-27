@@ -6,6 +6,7 @@ import { Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Textarea,
 import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
 import { db } from '../lib/firebase';
+import { DEPT_FORM_LABELS, deptForm, type DeptForm } from '../lib/deptForms';
 import { can, isGlobal } from '../lib/roles';
 import type { Department } from '../lib/types';
 
@@ -113,7 +114,7 @@ export function DeptForm({ dept, parentId, onClose }: { dept: Department | null;
   const [d, setD] = useState({
     name: dept?.name ?? '', parentId: dept ? dept.parentId ?? '' : parentId ?? '', headName: dept?.headName ?? '',
     headPhone: dept?.headPhone ?? '', assistantName: dept?.assistantName ?? '', description: dept?.description ?? '',
-    autoRule: dept?.autoRule ?? '', kind: dept?.kind ?? '',
+    autoRule: dept?.autoRule ?? '', kind: dept?.kind ?? '', reportForm: dept?.reportForm ?? '',
   });
   const [busy, setBusy] = useState(false);
   const blocked = dept ? deptWithChildren(dept.id) : [];
@@ -122,7 +123,7 @@ export function DeptForm({ dept, parentId, onClose }: { dept: Department | null;
     e.preventDefault();
     setBusy(true);
     try {
-      const data = { ...d, name: d.name.trim(), parentId: d.parentId || null, autoRule: d.autoRule || null, kind: d.kind || null, updatedAt: serverTimestamp() };
+      const data = { ...d, name: d.name.trim(), parentId: d.parentId || null, autoRule: d.autoRule || null, kind: d.kind || null, reportForm: d.reportForm || null, updatedAt: serverTimestamp() };
       let id = dept?.id;
       if (dept) await updateDoc(doc(db, 'departments', dept.id), data);
       else id = (await addDoc(collection(db, 'departments'), { ...data, createdAt: serverTimestamp() })).id;
@@ -156,6 +157,12 @@ export function DeptForm({ dept, parentId, onClose }: { dept: Department | null;
         </div>
         <Field label="Assistant"><Input value={d.assistantName} onChange={(e) => setD({ ...d, assistantName: e.target.value })} /></Field>
         <Field label="Description"><Textarea value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} /></Field>
+        <Field label="Monthly report form" hint={`Leave on automatic to choose by name (now: ${DEPT_FORM_LABELS[deptForm({ name: d.name })]}).`}>
+          <Select value={d.reportForm ?? ''} onChange={(e) => setD({ ...d, reportForm: e.target.value as typeof d.reportForm })}>
+            <option value="">Automatic</option>
+            {(Object.keys(DEPT_FORM_LABELS) as DeptForm[]).map((k) => <option key={k} value={k}>{DEPT_FORM_LABELS[k]}</option>)}
+          </Select>
+        </Field>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Members join automatically">
             <Select value={d.autoRule} onChange={(e) => setD({ ...d, autoRule: e.target.value as typeof d.autoRule })}>

@@ -5,7 +5,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { CheckCircle2, Circle, Copy, Hammer, Pencil, Plus, Share2, Trash2 } from 'lucide-react';
 import { HowToPay } from '../components/HowToPay';
 import { FullLogo } from '../components/Logo';
-import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Spinner, Textarea, cx, errorText, useToast } from '../components/ui';
+import { Badge, Button, Stat, Card, Empty, Field, Input, Modal, PageHeader, Spinner, Textarea, cx, errorText, useToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { db } from '../lib/firebase';
@@ -15,9 +15,12 @@ import { publicBase, usePayments } from '../lib/settings';
 import type { Gift, Milestone, Project } from '../lib/types';
 import { RecordGift } from './Giving';
 
-export function useProjects() {
+export function useProjects(enabled = true) {
   const [list, setList] = useState<Project[] | null>(null);
-  useEffect(() => onSnapshot(collection(db, 'projects'), (s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() }) as Project).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''))), () => setList([])), []);
+  useEffect(() => {
+    if (!enabled) { setList(null); return; }
+    return onSnapshot(collection(db, 'projects'), (s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() }) as Project).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''))), () => setList([]));
+  }, [enabled]);
   return list;
 }
 
@@ -49,15 +52,19 @@ export default function Projects() {
   const list = useProjects();
   const [editing, setEditing] = useState<Project | 'new' | null>(null);
   const manage = can(profile?.role, 'projects.manage');
+  const [filter, setFilter] = useState<'all' | 'active' | 'paused' | 'completed'>('all');
+  const order = { active: 0, paused: 1, completed: 2 } as Record<string, number>;
+  const shown = (list ?? []).filter((p) => filter === 'all' || p.status === filter).sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3));
   return (
     <div>
       <PageHeader title="Church projects" subtitle="Raise money for building and other projects, and show the church how far the work has gone."
         actions={manage && <Button onClick={() => setEditing('new')}><Plus className="h-4 w-4" /> New project</Button>} />
+      {list && list.length > 0 && <ProjectsOverview list={list} filter={filter} setFilter={setFilter} />}
       {!list ? <Spinner /> : list.length === 0 ? (
         <Card><Empty icon={<Hammer />} title="No projects yet">For example: “Roofing the church building — GH₵250,000”. Add milestones like “Buy roofing sheets” and post progress updates.</Empty></Card>
       ) : (
         <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-          {list.map((p) => (
+          {shown.map((p) => (
             <Link key={p.id} to={`/projects/${p.id}`}>
               <Card className="h-full p-5 transition hover:border-royal-300">
                 <div className="mb-2 flex items-center gap-2">
@@ -271,6 +278,63 @@ export function PublicProject() {
                 <ul className="space-y-3">{p.updates.slice(0, 6).map((u, i) => <li key={i}><div className="text-xs text-stone-500">{prettyDate(u.date)}</div><p className="text-sm text-stone-800">{u.text}</p></li>)}</ul>
               </Card>
             )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Every project at a glance: totals, and each one's money and work progress. */
+function ProjectsOverview({ list, filter, setFilter }: { list: Project[]; filter: string; setFilter: (f: 'all' | 'active' | 'paused' | 'completed') => void }) {
+  const goal = list.reduce((t, p) => t + (Number(p.goal) || 0), 0);
+  const raised = list.reduce((t, p) => t + (Number(p.raised) || 0), 0);
+  const count = (st: string) => list.filter((p) => p.status === st).length;
+  return (
+    <>
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Ongoing projects" value={count('active')} icon={<Hammer className="h-4 w-4" />} sub={`${count('paused')} paused · ${count('completed')} completed`} />
+        <Stat label="Raised (all projects)" value={money(raised)} />
+        <Stat label="Total goal" value={money(goal)} sub={goal ? `${Math.round((raised / goal) * 100)}% raised` : undefined} />
+        <Stat label="Still needed" value={money(Math.max(0, goal - raised))} />
+      </div>
+      <Card className="mb-4 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead><tr className="text-left text-xs uppercase tracking-wide text-stone-500">{['Project', 'Status', 'Raised', 'Goal', 'Money', 'Work done'].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}</tr></thead>
+          <tbody>
+            {list.map((p) => {
+              const pct = p.goal ? Math.min(100, Math.round((p.raised / p.goal) * 100)) : 0;
+              return (
+                <tr key={p.id} className="border-t border-stone-100 hover:bg-stone-50/70">
+                  <td className="px-4 py-2"><Link to={`/projects/${p.id}`} className="font-medium text-royal-800 underline">{p.title}</Link></td>
+                  <td className="px-4 py-2"><Badge color={p.status === 'completed' ? 'green' : p.status === 'paused' ? 'gray' : 'gold'}>{p.status}</Badge></td>
+                  <td className="px-4 py-2 tabular-nums">{money(p.raised)}</td><td className="px-4 py-2 tabular-nums">{money(p.goal)}</td>
+                  <td className="w-40 px-4 py-2"><div className="h-2 rounded-full bg-stone-100"><div className="h-2 rounded-full bg-gold-500" style={{ width: `${pct}%` }} /></div><span className="text-xs text-stone-500">{pct}%</span></td>
+                  <td className="w-40 px-4 py-2"><div className="h-2 rounded-full bg-stone-100"><div className="h-2 rounded-full bg-royal-500" style={{ width: `${p.progress}%` }} /></div><span className="text-xs text-stone-500">{p.progress}%</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </Card>
+      <div className="mb-4 flex flex-wrap gap-1">
+        {(['all', 'active', 'paused', 'completed'] as const).map((f) => <button key={f} onClick={() => setFilter(f)} className={cx('rounded-full border px-3 py-1 text-sm', filter === f ? 'border-royal-700 bg-royal-700 text-white' : 'border-stone-300 text-stone-600')}>{f === 'all' ? 'All' : f === 'active' ? 'Ongoing' : f[0].toUpperCase() + f.slice(1)}</button>)}
+      </div>
+    </>
+  );
+}
+
+/** Public: every public project the church is raising money for. */
+export function PublicProjects() {
+  const [list, setList] = useState<Project[] | null>(null);
+  useEffect(() => onSnapshot(query(collection(db, 'projects'), where('public', '==', true)), (s) => setList(s.docs.map((d) => ({ id: d.id, ...d.data() }) as Project).filter((p) => p.status !== 'completed')), () => setList([])), []);
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-royal-950 via-royal-900 via-[14rem] to-cream to-[26rem] px-4 py-10">
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-6 text-center text-white"><h1 className="font-display text-3xl font-extrabold">Our projects</h1><p className="mt-2 text-sm text-royal-200">Throne of God's Grace Ministries — see the work and give.</p></div>
+        {!list ? <Spinner /> : list.length === 0 ? <Card className="p-6 text-center text-sm text-stone-500">No public projects right now.</Card> : (
+          <div className="grid gap-4 sm:grid-cols-2">
+            {list.map((p) => <Link key={p.id} to={`/give/${p.id}`}><Card className="h-full p-5 hover:border-royal-300"><h3 className="mb-3 font-display text-lg font-bold text-royal-950">{p.title}</h3><Thermometer p={p} /></Card></Link>)}
           </div>
         )}
       </div>

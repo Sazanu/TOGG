@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const dist = new URL('../dist/', import.meta.url);
 const html = readFileSync(new URL('index.html', dist), 'utf8');
 copyFileSync(new URL('index.html', dist), new URL('404.html', dist));
-for (const page of ['join', 'visit', 'prayer', 'pay', 'charity-give', 'login']) {
+for (const page of ['join', 'visit', 'prayer', 'pay', 'partner', 'give', 'charity-give', 'login']) {
   mkdirSync(new URL(`${page}/`, dist), { recursive: true });
   writeFileSync(new URL(`${page}/index.html`, dist), html);
 }

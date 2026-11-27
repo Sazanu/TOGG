@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { HeartHandshake, Network, Pencil, Plus, RefreshCw, UsersRound } from 'lucide-react';
 import { db } from '../lib/firebase';
+import { deptForm } from '../lib/deptForms';
 import { withAutoDepts } from '../lib/autoDepts';
 import { errorText, useToast } from '../components/ui';
 import { Avatar, Badge, Button, Card, Empty, PageHeader, Select, Stat } from '../components/ui';
@@ -59,6 +60,7 @@ export default function DepartmentDetail() {
           <>
             {dept.autoRule && can(profile?.role, 'members.write') && <Button variant="outline" loading={syncing} onClick={syncAuto} title="Puts every member in Golden Heart or Diamond Heart according to marital status"><RefreshCw className="h-4 w-4" /> Update automatic members</Button>}
             {dept.kind === 'charity' && <Link to="/charity"><Button variant="gold"><HeartHandshake className="h-4 w-4" /> Charity Foundation</Button></Link>}
+            {deptForm(dept) === 'organising' && <Link to={`/inventory?dept=${dept.id}`}><Button variant="gold">Inventory register</Button></Link>}
             {manage && <Button variant="outline" onClick={() => setEditing(true)}><Pencil className="h-4 w-4" /> Edit</Button>}
             {canAdd && <Button onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Register member</Button>}
           </>

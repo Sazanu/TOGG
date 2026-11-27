@@ -6,6 +6,11 @@ import { Badge, Button, Card, Empty, Field, Input, PageHeader, Select, Spinner, 
 import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
 import { db } from '../lib/firebase';
+import { DEPT_FORM_LABELS, EXTRA_FIELDS, CONDITIONS, deptForm } from '../lib/deptForms';
+import { DEFAULT_REMIT, type RemitSettings } from '../lib/collections';
+import { balances, movements, useAccounts, useCellLogsAll, useCollections, useExpenses, useGifts, useLedger } from '../lib/ledger';
+import { useSettingsDoc } from '../lib/settings';
+import { useInventory } from './Inventory';
 import { money, monthKey, monthLabel, shiftMonth } from '../lib/format';
 import { REPORT_TYPES, STATUS_COLOR, STATUS_LABEL, emptyReport, reportId, reportTotal } from '../lib/reports';
 import { can } from '../lib/roles';
@@ -197,6 +202,7 @@ export function ReportEditor() {
             <Field label="Achievements"><Textarea readOnly={ro} value={r.achievements} onChange={(e) => set('achievements', e.target.value)} /></Field>
             <Field label="Challenges"><Textarea readOnly={ro} value={r.challenges} onChange={(e) => set('challenges', e.target.value)} /></Field>
             <Field label="Recommendations / requests"><Textarea readOnly={ro} value={r.recommendations} onChange={(e) => set('recommendations', e.target.value)} /></Field>
+            <DeptExtra deptId={deptId} branchId={branchId} month={month} extra={r.extra ?? {}} readOnly={ro} onChange={(extra) => set('extra', extra)} />
           </>
         )}
 
@@ -289,5 +295,65 @@ export function SelectMonth({ value, onChange }: { value: string; onChange: (v: 
     <Select value={value} onChange={(e) => onChange(e.target.value)} className="!w-44 !py-2">
       {Array.from({ length: 12 }, (_, i) => shiftMonth(monthKey(), -i)).map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
     </Select>
+  );
+}
+
+/** Lines that only some departments report on (finance, organising, media, children…). */
+function DeptExtra({ deptId, branchId, month, extra, readOnly, onChange }: { deptId: string; branchId: string; month: string; extra: Record<string, string | number>; readOnly: boolean; onChange: (e: Record<string, string | number>) => void }) {
+  const { departments } = useData();
+  const dept = departments.find((d) => d.id === deptId);
+  const form = deptForm(dept);
+  const fields = EXTRA_FIELDS[form];
+  if (form === 'general') return null;
+  return (
+    <div className="space-y-4 rounded-2xl border border-gold-200 bg-gold-50/40 p-4">
+      <h3 className="font-semibold text-stone-900">{DEPT_FORM_LABELS[form]} report</h3>
+      {form === 'finance' && <FinanceSnapshot month={month} />}
+      {form === 'organising' && <InventorySnapshot deptId={deptId} branchId={branchId} />}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {fields.map((f) => (
+          <Field key={f.key} label={f.label} className={f.type === 'text' ? 'sm:col-span-2' : ''}>
+            {f.type === 'text'
+              ? <Textarea rows={2} readOnly={readOnly} value={String(extra[f.key] ?? '')} onChange={(e) => onChange({ ...extra, [f.key]: e.target.value })} />
+              : <Input type="number" min={0} step={f.type === 'money' ? '0.01' : '1'} readOnly={readOnly} value={extra[f.key] === undefined ? '' : String(extra[f.key])} onChange={(e) => onChange({ ...extra, [f.key]: Number(e.target.value) || 0 })} />}
+          </Field>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FinanceSnapshot({ month }: { month: string }) {
+  const remit = useSettingsDoc<RemitSettings>('remittance', DEFAULT_REMIT);
+  const { accounts } = useAccounts();
+  const { profile } = useAuth();
+  const ok = can(profile?.role, 'giving.read');
+  const collections = useCollections(ok); const gifts = useGifts(ok); const cellLogs = useCellLogsAll(ok); const ledger = useLedger(ok); const expenses = useExpenses(ok);
+  const b = useMemo(() => balances(movements({ collections, gifts, cellLogs, ledger, expenses, remit }), `${month}-01`, `${month}-31`), [collections, gifts, cellLogs, ledger, expenses, remit, month]);
+  const t = [...b.values()].reduce((a, x) => ({ bf: a.bf + x.broughtForward, in: a.in + x.in, out: a.out + x.out + x.remit, bal: a.bal + x.balance }), { bf: 0, in: 0, out: 0, bal: 0 });
+  if (!collections) return null;
+  if (!b.size) return <p className="text-xs text-stone-500">The month's figures appear here for people who can see the church accounts (Accounts &amp; expenses).</p>;
+  return (
+    <div className="text-sm">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[['Brought forward', t.bf], ['Money in', t.in], ['Out (expenses + 30%)', t.out], ['Balance', t.bal]].map(([l, v]) => <div key={l as string} className="rounded-xl bg-white p-3"><div className="text-xs text-stone-500">{l}</div><b>{money(v as number)}</b></div>)}
+      </div>
+      <details className="mt-2"><summary className="cursor-pointer text-xs text-royal-700">Each account</summary>
+        <ul className="mt-1 text-xs">{accounts.filter((a) => b.get(a.key)).map((a) => <li key={a.key} className="flex justify-between border-b border-stone-100 py-1"><span>{a.label}</span><span>in {money(b.get(a.key)!.in)} · out {money(b.get(a.key)!.out + b.get(a.key)!.remit)} · balance {money(b.get(a.key)!.balance)}</span></li>)}</ul>
+      </details>
+      <Link to="/expenses" className="mt-1 inline-block text-xs text-royal-700 underline">Open Accounts &amp; expenses</Link>
+    </div>
+  );
+}
+
+function InventorySnapshot({ deptId, branchId }: { deptId: string; branchId: string }) {
+  const items = useInventory(branchId);
+  const mine = (items ?? []).filter((i) => !i.departmentId || i.departmentId === deptId);
+  const count = (c: string) => mine.filter((i) => i.condition === c).reduce((t, i) => t + (Number(i.quantity) || 0), 0);
+  return (
+    <div className="text-sm">
+      <div className="flex flex-wrap gap-2">{CONDITIONS.map((c) => <span key={c} className="rounded-full bg-white px-3 py-1 text-xs">{c}: <b>{count(c)}</b></span>)}</div>
+      <Link to={`/inventory?dept=${deptId}`} className="mt-2 inline-block text-xs text-royal-700 underline">Open the inventory register ({mine.length} item lines) — update and print it</Link>
+    </div>
   );
 }

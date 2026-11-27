@@ -8,14 +8,16 @@ import { collection, doc, getDocs, query, updateDoc, where } from 'firebase/fire
 import { db } from './firebase';
 import type { AppUser, Cell, Department } from './types';
 
-export interface Offices { departmentIds: string[]; cellIds: string[] }
+export interface Offices { departmentIds: string[]; cellIds: string[]; pastorCellIds?: string[] }
 
 /** Departments (with their sub-departments) and cells this member holds an office in. */
-export function officesOf(memberId: string, departments: Pick<Department, 'id' | 'parentId' | 'headMemberId' | 'assistantMemberId'>[], cells: Pick<Cell, 'id' | 'leaderMemberId'>[]): Offices {
+export function officesOf(memberId: string, departments: Pick<Department, 'id' | 'parentId' | 'headMemberId' | 'assistantMemberId'>[], cells: Pick<Cell, 'id' | 'leaderMemberId' | 'pastorMemberId'>[]): Offices {
   const out = new Set<string>();
   const go = (id: string) => { if (out.has(id)) return; out.add(id); departments.filter((d) => d.parentId === id).forEach((d) => go(d.id)); };
   departments.filter((d) => d.headMemberId === memberId || d.assistantMemberId === memberId).forEach((d) => go(d.id));
-  return { departmentIds: [...out], cellIds: cells.filter((c) => c.leaderMemberId === memberId).map((c) => c.id) };
+  const pastorCellIds = cells.filter((c) => c.pastorMemberId === memberId).map((c) => c.id);
+  // A cell pastor also sees the cells they oversee.
+  return { departmentIds: [...out], cellIds: [...new Set([...cells.filter((c) => c.leaderMemberId === memberId).map((c) => c.id), ...pastorCellIds])], pastorCellIds };
 }
 
 /** New access for an account: (what it had − what came from old offices) + what comes from current offices. */
@@ -27,6 +29,7 @@ export function mergeOffices(u: Pick<AppUser, 'departmentIds' | 'cellIds' | 'off
     cellIds: [...new Set([...(u.cellIds ?? []).filter((x) => !oldC.has(x) || now.cellIds.includes(x)), ...now.cellIds])],
     officeDepartmentIds: now.departmentIds,
     officeCellIds: now.cellIds,
+    pastorCellIds: now.pastorCellIds ?? [],
   };
 }
 

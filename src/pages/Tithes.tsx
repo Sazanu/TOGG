@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { collection, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { ChevronLeft, ChevronRight, Download, Plus, Printer, Search, Upload, Wallet } from 'lucide-react';
 import { ImportWizard, type ImportField } from '../components/ImportWizard';
@@ -93,6 +94,7 @@ export default function Tithes() {
         subtitle={`${scope === ALL ? 'All branches' : branchName(scope)} · monthly tithe register and tithe cards`}
         actions={
           <>
+            <Link to="/tithe-tally"><Button variant="outline">Tally with services</Button></Link>
             <Button variant="outline" onClick={exportXlsx}><Download className="h-4 w-4" /> Excel</Button>
             {canWrite && <Button variant="outline" onClick={() => setImporting(true)}><Upload className="h-4 w-4" /> Import old records</Button>}
             {canWrite && <Button variant="gold" onClick={() => setRecord({})}><Plus className="h-4 w-4" /> Record tithe</Button>}

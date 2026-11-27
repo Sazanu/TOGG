@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
 import { db } from '../lib/firebase';
 import { DAYS, MONTHS, isoDate, monthKey, monthLabel, shortDate, shiftMonth } from '../lib/format';
-import { can } from '../lib/roles';
+import { can, isGlobal } from '../lib/roles';
 import type { Cell, CellLog, CellReport } from '../lib/types';
 import { doc as docRef } from 'firebase/firestore';
 import { logId, logTotals } from './CellLogBook';
@@ -118,6 +118,7 @@ export default function Cells() {
             <Select value={month} onChange={(e) => setMonth(e.target.value)} className="!w-44 !py-2">
               {Array.from({ length: 12 }, (_, i) => shiftMonth(monthKey(), -i)).map((mk) => <option key={mk} value={mk}>{monthLabel(mk)}</option>)}
             </Select>
+            {(isGlobal(profile?.role) || profile?.role === 'branch_pastor' || (profile?.pastorCellIds?.length ?? 0) > 0) && <Link to="/cell-pastor-report"><Button variant="outline">Cell pastor report</Button></Link>}
             {manage && <Button onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> New cell</Button>}
           </>
         }
@@ -275,7 +276,7 @@ function LogBookSummary({ branch, month, ids, cells }: { branch: string; month: 
         <span className="text-xs text-stone-500">{logs.length} of {cells.filter((c) => c.active).length} cells have filled their log book</span>
       </div>
       <div className="grid grid-cols-2 gap-3 text-center text-sm sm:grid-cols-6">
-        {[['Cell meetings', sums.meetings], ['Avg attendance', sums.meetings ? Math.round(sums.att / sums.meetings) : 0], ['Offering', `GH₵${sums.offering.toLocaleString()}`], ['Church members (CM)', sums.CM], ['Unestablished converts (UCV)', sums.UCV], ['Established converts (ECV)', sums.ECV]].map(([k, v]) => (
+        {[['Cell meetings', sums.meetings], ['Total cell attendance', sums.att], ['Offering', `GH₵${sums.offering.toLocaleString()}`], ['Church members (CM)', sums.CM], ['Unestablished converts (UCV)', sums.UCV], ['Established converts (ECV)', sums.ECV]].map(([k, v]) => (
           <div key={String(k)} className="rounded-xl bg-stone-50 py-3"><div className="font-display text-xl font-bold text-royal-950">{v}</div><div className="text-[11px] text-stone-500">{k}</div></div>
         ))}
       </div>

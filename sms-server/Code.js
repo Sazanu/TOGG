@@ -386,7 +386,7 @@ function heartbeat_(settings, error) {
 }
 
 /* ---------------- Paystack online giving ---------------- */
-var PAYSTACK_TYPE = { tithe: 'tithe', offering: 'offering', thanksgiving: 'thanksgiving', seed: 'seed', project: 'project', welfare: 'welfare', building: 'building', missions: 'missions' };
+var PAYSTACK_TYPE = { tithe: 'tithe', offering: 'offering', thanksgiving: 'thanksgiving', seed: 'seed', project: 'project', welfare: 'welfare', building: 'building', missions: 'missions', partnership: 'partnership' };
 function phoneKey_(p) { return String(p || '').replace(/\D/g, '').slice(-9); }
 function paystackVerify_(secret, reference) {
   var res = UrlFetchApp.fetch('https://api.paystack.co/transaction/verify/' + encodeURIComponent(reference), { headers: { Authorization: 'Bearer ' + secret }, muteHttpExceptions: true });

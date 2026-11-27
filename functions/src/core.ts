@@ -316,7 +316,7 @@ export async function runTick(db: Firestore, now = new Date(), providerOverride?
 }
 
 /* ---------------- Paystack online giving ---------------- */
-const PAYSTACK_TYPE: Record<string, string> = { tithe: 'tithe', offering: 'offering', thanksgiving: 'thanksgiving', seed: 'seed', project: 'project', welfare: 'welfare', building: 'building', missions: 'missions' };
+const PAYSTACK_TYPE: Record<string, string> = { tithe: 'tithe', offering: 'offering', thanksgiving: 'thanksgiving', seed: 'seed', project: 'project', welfare: 'welfare', building: 'building', missions: 'missions', partnership: 'partnership' };
 type Fetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<{ status: number; json(): Promise<any> }>;
 
 /** Confirms pending Paystack payments with Paystack and records paid ones exactly once. */

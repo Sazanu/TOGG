@@ -313,7 +313,7 @@ await t('cell leader saves their log book', () => assertSucceeds(setDoc(doc(db('
 await t('…not for another cell', () => assertFails(setDoc(doc(db('cellLead'), 'cellLogs/c2_2026-10'), { cellId: 'c2', branchId: 'A', month: '2026-10', rows: [], meetings: [] })));
 await t('…and the id must match the content', () => assertFails(setDoc(doc(db('cellLead'), 'cellLogs/c1_2026-09'), { cellId: 'c1', branchId: 'A', month: '2026-10', rows: [], meetings: [] })));
 await t('branch administrator lists all log books for the month', () => assertSucceeds(getDocs(query(collection(db('secA'), 'cellLogs'), where('branchId', '==', 'A'), where('month', '==', '2026-10')))));
-await t('finance cannot read log books', () => assertFails(getDoc(doc(db('finA'), 'cellLogs/c1_2026-10'))));
+await t('finance can read log books (cell offerings are church money)', () => assertSucceeds(getDoc(doc(db('finA'), 'cellLogs/c1_2026-10'))));
 
 console.log('Service finance (collections)');
 const col = (o = {}) => ({ branchId: 'A', date: '2026-11-15', serviceType: 'Sunday Service', title: '', lines: { loveOffering: 500, tithe: 1200 }, expenses: [{ item: 'Fuel', amount: 100 }], countedBy: 'X', notes: '', ...o });
@@ -490,6 +490,76 @@ await t('a person cannot give themselves access', async () => {
   await assertFails(updateDoc(doc(db('ushA'), 'users/ushA'), { granted: ['finance'] }));
   await assertFails(updateDoc(doc(db('cl1'), 'users/cl1'), { cellIds: ['cellY'] }));
 });
+
+
+console.log('Accounts, office, cell pastors, inventory, busing');
+await env.withSecurityRulesDisabled(async (ctx) => {
+  const d = ctx.firestore();
+  await setDoc(doc(d, 'users/cp1'), { ...base, role: 'cell_leader', branchId: 'A', active: true, cellIds: ['cellX'], pastorCellIds: ['cellX'] });
+  await setDoc(doc(d, 'users/orgHead'), { ...base, role: 'dept_leader', branchId: 'A', active: true, departmentIds: ['org'] });
+  await setDoc(doc(d, 'cellLogs/cellX_2026-11'), { cellId: 'cellX', branchId: 'A', month: '2026-11', rows: [], meetings: [{ date: '2026-11-04', attendance: 5, offering: 40 }] });
+});
+const exp = (o = {}) => ({ branchId: 'A', date: '2026-11-20', account: 'kingdomOffering', item: 'Fuel', amount: 100, category: 'Fuel', details: '', paidTo: '', approvedBy: '', ...o });
+await t('finance records an expense from any account (even custom)', async () => {
+  await assertSucceeds(addDoc(collection(db('finA'), 'expenses'), exp()));
+  await assertSucceeds(addDoc(collection(db('finA'), 'expenses'), exp({ account: 'acct_building_fund' })));
+});
+await t('finance sets an opening balance and an adjustment', async () => {
+  await assertSucceeds(addDoc(collection(db('finA'), 'ledger'), { branchId: 'A', date: '2026-11-01', account: 'kingdomOffering', kind: 'opening', amount: 2500, note: 'From old book' }));
+  await assertSucceeds(addDoc(collection(db('finA'), 'ledger'), { branchId: 'A', date: '2026-11-02', account: 'seed', kind: 'adjustment', amount: -50, note: 'Counting error' }));
+});
+await t('finance of another branch / usher cannot touch the accounts', async () => {
+  await assertFails(addDoc(collection(db('finA'), 'expenses'), exp({ branchId: 'B' })));
+  await assertFails(addDoc(collection(db('ushA'), 'expenses'), exp()));
+  await assertFails(getDocs(query(collection(db('ushA'), 'ledger'), where('branchId', '==', 'A'))));
+});
+await t("Pastor's office books: Head Pastor only", async () => {
+  await assertSucceeds(addDoc(collection(db('head'), 'ledger'), { branchId: 'office', date: '2026-11-20', account: 'pastorsOffice', kind: 'income', amount: 500, note: '' }));
+  await assertFails(addDoc(collection(db('finA'), 'ledger'), { branchId: 'office', date: '2026-11-20', account: 'pastorsOffice', kind: 'income', amount: 500, note: '' }));
+  await assertFails(getDocs(query(collection(db('bpA'), 'ledger'), where('branchId', '==', 'office'))));
+  await assertSucceeds(getDocs(query(collection(db('head'), 'ledger'), where('branchId', '==', 'office'))));
+});
+await t('cell pastor: their cell money only (transport expense, budget)', async () => {
+  await assertSucceeds(addDoc(collection(db('cp1'), 'expenses'), exp({ account: 'cell:cellX', category: 'Transport', item: 'Transport' })));
+  await assertSucceeds(setDoc(doc(db('cp1'), 'budgets/A_cell:cellX_2026-11'), { branchId: 'A', account: 'cell:cellX', month: '2026-11', amount: 300, items: [] }));
+  await assertSucceeds(getDocs(query(collection(db('cp1'), 'expenses'), where('branchId', '==', 'A'), where('account', '==', 'cell:cellX'))));
+  await assertFails(addDoc(collection(db('cp1'), 'expenses'), exp({ account: 'cell:cellY' })));
+  await assertFails(addDoc(collection(db('cp1'), 'expenses'), exp()));
+});
+await t('a cell leader who is not the cell pastor cannot see the cell money', () => assertFails(getDocs(query(collection(db('cl1'), 'expenses'), where('branchId', '==', 'A'), where('account', '==', 'cell:cellX')))));
+await t('finance reads cell log books (cell offerings count in the accounts)', () => assertSucceeds(getDocs(query(collection(db('finA'), 'cellLogs'), where('branchId', '==', 'A')))));
+await t('public partnership sign-up; only the Head Pastor reads partners', async () => {
+  await assertSucceeds(addDoc(collection(anon(), 'partners'), { name: 'Kofi', phone: '024', email: '', amount: 100, frequency: 'Monthly', support: 'Finance', message: '', status: 'new', branchId: 'office', createdAt: serverTimestamp() }));
+  await assertFails(addDoc(collection(anon(), 'partners'), { name: 'Kofi', phone: '024', email: '', amount: 100, frequency: 'Monthly', support: 'Finance', message: '', status: 'active', branchId: 'office', createdAt: serverTimestamp() }));
+  await assertFails(getDocs(collection(anon(), 'partners')));
+  await assertFails(getDocs(collection(db('finA'), 'partners')));
+  await assertSucceeds(getDocs(collection(db('head'), 'partners')));
+});
+await t('online partnership gift goes to the office', () => assertSucceeds(setDoc(doc(anon(), 'onlineGifts/TOGG-PARTNER-AAAAAAAAAA'), og({ purpose: 'partnership', branchId: 'office' }))));
+await t('only partnership may use the office instead of a branch', () => assertFails(setDoc(doc(anon(), 'onlineGifts/TOGG-PARTNER-BBBBBBBBBB'), og({ purpose: 'tithe', branchId: 'office' }))));
+const cpr = (o = {}) => ({ uid: 'cp1', pastorName: 'CP', branchId: 'A', month: '2026-11', cellIds: ['cellX'], visits: 'x', followUps: '', challenges: '', recommendations: '', prayerPoints: '', status: 'submitted', ...o });
+await t('cell pastor submits their report; branch pastor reviews it', async () => {
+  await assertSucceeds(setDoc(doc(db('cp1'), 'cellPastorReports/cp1_2026-11'), cpr()));
+  await assertSucceeds(updateDoc(doc(db('bpA'), 'cellPastorReports/cp1_2026-11'), { status: 'reviewed', reviewNote: 'Well done' }));
+  await assertFails(setDoc(doc(db('cp1'), 'cellPastorReports/cp1_2026-11'), cpr({ visits: 'changed after review' })));
+});
+await t('nobody writes a cell pastor report for someone else', async () => {
+  await assertFails(setDoc(doc(db('cl1'), 'cellPastorReports/cp1_2026-12'), cpr({ uid: 'cl1', month: '2026-12' })));
+  await assertFails(getDoc(doc(db('ushA'), 'cellPastorReports/cp1_2026-11')));
+});
+await t('organising head keeps the inventory; others cannot', async () => {
+  await assertSucceeds(addDoc(collection(db('orgHead'), 'inventory'), { branchId: 'A', departmentId: 'org', name: 'Chairs', quantity: 200, condition: 'Good', category: 'Furniture', location: '', acquired: '', value: 0, notes: '' }));
+  await assertSucceeds(getDocs(query(collection(db('secA'), 'inventory'), where('branchId', '==', 'A'))));
+  await assertFails(addDoc(collection(db('ushA'), 'inventory'), { branchId: 'A', departmentId: 'org', name: 'Chairs', quantity: 1 }));
+});
+await t('busing: ushers record trips and the fuel as a transport expense', async () => {
+  await assertSucceeds(addDoc(collection(db('ushA'), 'buses'), { branchId: 'A', name: 'Bus 1', capacity: 30 }));
+  await assertSucceeds(addDoc(collection(db('ushA'), 'busTrips'), { branchId: 'A', date: '2026-11-22', routeId: 'r', riderIds: [], fuel: 80 }));
+  await assertSucceeds(addDoc(collection(db('ushA'), 'expenses'), exp({ ref: 'bus:t1', category: 'Transport', amount: 80 })));
+  await assertFails(addDoc(collection(db('ushA'), 'expenses'), exp({ ref: 'bus:t1', category: 'Fuel', amount: 80 })));
+  await assertFails(addDoc(collection(db('ushB'), 'busTrips'), { branchId: 'A', date: '2026-11-22' }));
+});
+await t('finance adds a custom account', () => assertSucceeds(setDoc(doc(db('finA'), 'settings/accounts'), { custom: [{ key: 'acct_building_fund', label: 'Building fund' }] })));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 await env.cleanup();

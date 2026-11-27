@@ -89,7 +89,7 @@ export default function AttendanceReports() {
       {!rows ? <Spinner label="Counting attendance…" /> : shown.length === 0 ? <Card><Empty icon={<Users />} title={`No services recorded in ${monthLabel(month)}`} /></Card> : (
         <>
           <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Services held" value={shown.length} />
+            <Stat label="Total attendance" value={shown.reduce((t, x) => t + (x.s.count || 0) + (x.s.visitors || 0), 0)} sub={`${shown.length} service(s) held`} />
             <Stat label="Average attendance" value={avg} icon={avg >= prevAvg ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />}
               sub={prevAvg ? <span className={avg >= prevAvg ? 'text-emerald-600' : 'text-red-600'}>{avg >= prevAvg ? '▲' : '▼'} {Math.abs(avg - prevAvg)} vs {monthLabel(shiftMonth(month, -1))}</span> : undefined} />
             <Stat label="Came every time" value={faithful} sub={`of ${rates.length} active members`} />

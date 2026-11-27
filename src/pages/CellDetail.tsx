@@ -13,6 +13,7 @@ import type { Cell, CellReport, NewContact } from '../lib/types';
 import { CellForm, useCellReports } from './Cells';
 import { emptyMember } from './Members';
 import CellLogBook, { logTotals } from './CellLogBook';
+import CellFinance, { useCanSeeCellMoney } from '../components/CellFinance';
 import { useCellLogs } from './Cells';
 import { monthKey, monthLabel } from '../lib/format';
 
@@ -25,7 +26,8 @@ export default function CellDetail() {
   const role = profile?.role;
   const isCellLeader = !!profile?.cellIds?.includes(id);
   const canManage = can(role, 'cells.manage');
-  const canReport = canManage || isCellLeader;
+  const canReport = canManage || isCellLeader || !!profile?.pastorCellIds?.includes(id);
+  const canSeeMoney = useCanSeeCellMoney(cell);
   const canEditCell = canManage;
   const [reporting, setReporting] = useState<CellReport | null | 'new'>(null);
   const [editing, setEditing] = useState(false);
@@ -56,10 +58,11 @@ export default function CellDetail() {
           </>
         }
       />
-      <p className="-mt-3 mb-6 text-sm text-stone-500">Leader: {cell.leaderName || '—'}{cell.leaderPhone && ` · ${cell.leaderPhone}`}</p>
+      <p className="-mt-3 mb-6 text-sm text-stone-500">Leader: {cell.leaderName || '—'}{cell.leaderPhone && ` · ${cell.leaderPhone}`} · Cell pastor: {cell.pastorName || '—'}</p>
 
       <CellMonthStats cell={cell} members={inCell.length} />
 
+      {canSeeMoney && <CellFinance cell={cell} />}
       <div className="mb-6"><CellLogBook cell={cell} canEdit={canReport} /></div>
 
       <div className="grid gap-6 lg:grid-cols-5">
@@ -262,7 +265,7 @@ function CellMonthStats({ cell, members }: { cell: Cell; members: number }) {
   return (
     <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
       <Stat label="Members" value={members} />
-      <Stat label={`Meetings · ${monthLabel(month)}`} value={t?.meetings ?? 0} sub={t ? `Average attendance ${t.attendanceAvg}` : 'Log book not started'} />
+      <Stat label={`Meetings · ${monthLabel(month)}`} value={t?.meetings ?? 0} sub={t ? `Total attendance ${t.attendanceTotal} · Sundays ${t.sundayAttendance} · weekdays ${t.weekdayAttendance}` : 'Log book not started'} />
       <Stat label="Offering this month" value={money(t?.offering ?? 0)} />
       <Stat label="Converts this month" value={(t?.UCV ?? 0) + (t?.ECV ?? 0)} sub={t ? `${t.UCV} UCV · ${t.ECV} ECV · ${t.CM} CM` : undefined} />
     </div>

@@ -1,132 +1,195 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type React from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Building2, CalendarCheck, CheckCircle2, Circle, HandCoins, Network, UserPlus, Users } from 'lucide-react';
-import { Card, PageHeader, Stat } from '../components/ui';
+import { doc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { ArrowRight, BellRing, Building2, CalendarCheck, CheckCircle2, Circle, ClipboardList, Hammer, Home, Landmark, Lock, MessageCircleHeart, MessageSquare, Network, Receipt, UserPlus, Users, Wallet } from 'lucide-react';
+import { NAV } from '../components/Layout';
+import { Badge, Button, Card } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
-import { GIVING_TYPES, MONTHS, labelOf, money, monthRange, shortDate } from '../lib/format';
-import { ROLE_LABELS, can, isGlobal } from '../lib/roles';
-import { useServices } from './Attendance';
-import { useGifts } from './Giving';
-import { useCellReports, useMyCells } from './Cells';
-import { useMonthReports } from './Reports';
-import { isoDate, monthKey, monthLabel } from '../lib/format';
-import { BellRing, ClipboardList, Home, Lock, Sprout } from 'lucide-react';
-import { doc, updateDoc } from 'firebase/firestore';
+import { DEFAULT_REMIT, type RemitSettings } from '../lib/collections';
 import { db } from '../lib/firebase';
+import { MONTHS, isoDate, money, monthKey, monthLabel, monthRange, prettyDate, shortDate } from '../lib/format';
+import { balances, movements, useAccounts, useCellLogsAll, useCollections, useExpenses, useGifts as useLedgerGifts, useLedger } from '../lib/ledger';
 import { attentionItems, useOpenPastorNotes, ASSESS_LABEL } from '../lib/pastoral';
+import { ROLE_LABELS, can, isGlobal } from '../lib/roles';
+import { useSettingsDoc } from '../lib/settings';
+import type { CellLog, Project, Service } from '../lib/types';
+import { useServices } from './Attendance';
+import { logId, logTotals } from './CellLogBook';
+import { useCanCharity } from './Charity';
+import { useMyCells } from './Cells';
 import { ReminderForm } from './MemberProfile';
 import { usePrayerRequests } from './Prayer';
-import { useState } from 'react';
-import { Badge, Button } from '../components/ui';
-import { prettyDate } from '../lib/format';
-import type { Service } from '../lib/types';
+import { useProjects } from './Projects';
+import { useMonthReports } from './Reports';
+
 
 function greeting() {
   const h = new Date().getHours();
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+/** A tile that opens its page. */
+function Tile({ to, label, value, sub, icon, tone = 'royal' }: { to: string; label: string; value: React.ReactNode; sub?: React.ReactNode; icon: React.ReactNode; tone?: 'royal' | 'gold' | 'emerald' | 'rose' }) {
+  const tones = { royal: 'bg-royal-50 text-royal-600', gold: 'bg-gold-50 text-gold-700', emerald: 'bg-emerald-50 text-emerald-700', rose: 'bg-rose-50 text-rose-600' };
+  return (
+    <Link to={to} className="group block rounded-2xl border border-stone-200 bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-royal-300 hover:shadow-md">
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-sm text-stone-500">{label}</span>
+        <span className={`rounded-xl p-2 ${tones[tone]}`}>{icon}</span>
+      </div>
+      <div className="mt-1 break-words font-display text-2xl font-bold text-royal-950">{value}</div>
+      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-stone-500"><span className="line-clamp-1">{sub}</span><ArrowRight className="h-3.5 w-3.5 shrink-0 text-stone-300 transition group-hover:translate-x-0.5 group-hover:text-royal-600" /></div>
+    </Link>
+  );
+}
+
 export default function Dashboard() {
   const { profile } = useAuth();
-  const { members: allMembers, branches, departments, scope, branchName } = useData();
+  const { members, branches, departments, scope, branchName, cells } = useData();
   const role = profile?.role;
-  // Department heads see their own departments' people.
-  const members = allMembers; // already limited to what this person may see
   const TITLES = /^(rev|revd|pastor|ps|apostle|bishop|prophet|evangelist|elder|deacon|deaconess|dr|mr|mrs|ms|miss|bro|sis|brother|sister)\.?$/i;
   const first = (profile?.displayName ?? '').split(/\s+/).find((w) => w && !TITLES.test(w)) ?? profile?.displayName ?? '';
-
   const now = new Date();
   const { start, end } = monthRange(now.getFullYear(), now.getMonth());
-
+  const canCharity = useCanCharity();
   const showAttendance = can(role, 'attendance.write');
-  const showGiving = can(role, 'giving.read');
+  const showMoney = can(role, 'giving.read');
+  const { services } = useServices(scope, 10, showAttendance);
+  const last = services.find((s) => s.date <= isoDate(now));
+  const { requests } = usePrayerRequests();
+  const newPrayers = requests.filter((r) => r.status === 'new').length;
+  const projects = useProjects(showMoney);
+  const active = members.filter((m) => m.status === 'active');
+  const modules = NAV.filter((n) => n.to !== '/' && (n.charity ? canCharity : !n.cap || can(role, n.cap)));
+  const quick = [
+    showAttendance && { to: '/attendance', label: 'Start check-in', icon: <CalendarCheck className="h-4 w-4" /> },
+    showMoney && { to: '/service-finance', label: 'Record collection', icon: <Landmark className="h-4 w-4" /> },
+    showMoney && { to: '/expenses', label: 'Record expense', icon: <Receipt className="h-4 w-4" /> },
+    can(role, 'members.add') && { to: '/members', label: 'Add member', icon: <UserPlus className="h-4 w-4" /> },
+    can(role, 'sms.send') && { to: '/messages', label: 'Send SMS', icon: <MessageSquare className="h-4 w-4" /> },
+    (profile?.cellIds?.length ?? 0) > 0 && { to: `/cells/${profile!.cellIds![0]}`, label: 'My cell', icon: <Home className="h-4 w-4" /> },
+  ].filter(Boolean) as { to: string; label: string; icon: React.ReactNode }[];
 
   return (
     <div>
-      <PageHeader
-        title={`${greeting()}, ${first}`}
-        subtitle={`${profile ? ROLE_LABELS[profile.role] : ''} · ${scope === ALL ? 'All branches' : branchName(scope)}`}
-      />
+      <div className="mb-6 overflow-hidden rounded-3xl bg-gradient-to-br from-royal-950 via-royal-900 to-royal-800 p-6 text-white shadow-lg sm:p-8">
+        <div className="text-xs uppercase tracking-widest text-gold-300">{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+        <h1 className="mt-1 font-display text-2xl font-extrabold sm:text-3xl">{greeting()}, {first}</h1>
+        <p className="mt-1 text-sm text-royal-200">{profile ? ROLE_LABELS[profile.role] : ''} · {scope === ALL ? 'All branches' : branchName(scope)}</p>
+        {quick.length > 0 && (
+          <div className="mt-5 flex flex-wrap gap-2">
+            {quick.map((q) => <Link key={q.to + q.label} to={q.to} className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm font-medium backdrop-blur transition hover:bg-gold-400 hover:text-royal-950">{q.icon}{q.label}</Link>)}
+          </div>
+        )}
+      </div>
 
       {role === 'head_pastor' && <AttentionPanel />}
       {isGlobal(role) && (branches.length === 0 || departments.length === 0) && <SetupChecklist branches={branches.length} departments={departments.length} members={members.length} />}
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {can(role, 'members.list') && (
-          <Stat label="Active members" value={members.filter((m) => m.status === 'active').length} icon={<Users className="h-4 w-4" />}
-            sub={`${members.filter((m) => m.status === 'active' && m.category === 'adult').length} adults · ${members.filter((m) => m.status === 'active' && m.category === 'teen').length} teens · ${members.filter((m) => m.status === 'active' && m.category === 'child').length} children · ${members.filter((m) => m.status === 'visitor').length} visitors · ${members.filter((m) => m.status === 'inactive').length} not active`} />
-        )}
-        {can(role, 'members.list') && (
-          <Stat label="New this month" value={members.filter((m) => m.joinedAt >= start && m.joinedAt <= end).length} icon={<UserPlus className="h-4 w-4" />} sub={`Joined in ${MONTHS[now.getMonth()]}`} />
-        )}
-        {isGlobal(role) && <Stat label="Branches" value={branches.length} icon={<Building2 className="h-4 w-4" />} sub={`${departments.length} departments`} />}
-        {showGiving && <GivingStat start={start} end={end} />}
+        {can(role, 'members.list') && <Tile to="/members" label="Active members" value={active.length} icon={<Users className="h-4 w-4" />} sub={`${active.filter((m) => m.category === 'adult').length} adults · ${active.filter((m) => m.category === 'teen').length} teens · ${active.filter((m) => m.category === 'child').length} children`} />}
+        {can(role, 'members.list') && <Tile to="/members" label="New this month" value={members.filter((m) => m.joinedAt >= start && m.joinedAt <= end).length} icon={<UserPlus className="h-4 w-4" />} tone="emerald" sub={`${members.filter((m) => m.status === 'visitor').length} visitors to follow up`} />}
+        {showAttendance && <Tile to={last ? `/attendance/${last.id}` : '/attendance'} label={last ? `Attendance · ${shortDate(last.date)}` : 'Attendance'} value={last ? (last.count || 0) + (last.visitors || 0) : '—'} icon={<CalendarCheck className="h-4 w-4" />} tone="gold" sub={last ? `${last.title || last.type} · ${last.count || 0} members + ${last.visitors || 0} guests` : 'No service yet'} />}
+        {showMoney && <MoneyTile />}
+        {can(role, 'cells.view') && <Tile to="/cells" label="Cells" value={cells.length} icon={<Home className="h-4 w-4" />} tone="gold" sub={`${members.filter((m) => m.cellId).length} members in cells`} />}
+        {showMoney && projects && <Tile to="/projects" label="Projects going on" value={projects.filter((p) => p.status === 'active').length} icon={<Hammer className="h-4 w-4" />} sub={`${money(projects.reduce((t, p) => t + (p.raised || 0), 0))} raised so far`} />}
+        {can(role, 'prayer.view') && <Tile to="/prayer-requests" label="Prayer requests" value={newPrayers} icon={<MessageCircleHeart className="h-4 w-4" />} tone="rose" sub="new, waiting for prayer" />}
+        {isGlobal(role) && <Tile to="/branches" label="Branches" value={branches.length} icon={<Building2 className="h-4 w-4" />} sub={`${departments.length} departments`} />}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         {showAttendance && <AttendanceTrend />}
-        {showGiving && <GivingBreakdown start={start} end={end} />}
+        {showMoney && <MoneyWidget />}
+        {can(role, 'cells.view') && <CellsWidget />}
+        {showMoney && projects && projects.some((p) => p.status === 'active') && <ProjectsWidget projects={projects} />}
+        {can(role, 'reports.view') && <ReportsWidget />}
         {scope === ALL && isGlobal(role) && branches.length > 0 && (
           <Card className="p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-semibold text-stone-900">Branches</h2>
-              <Link to="/branches" className="text-xs text-royal-700 hover:underline">Manage</Link>
-            </div>
+            <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold text-stone-900">Branches</h2><Link to="/branches" className="text-xs text-royal-700 hover:underline">Manage</Link></div>
             <ul className="space-y-3">
               {branches.map((b) => {
-                const n = members.filter((m) => m.branchId === b.id).length;
-                const max = Math.max(1, ...branches.map((x) => members.filter((m) => m.branchId === x.id).length));
+                const n = members.filter((m) => m.branchId === b.id && m.status === 'active').length;
+                const max = Math.max(1, ...branches.map((x) => members.filter((m) => m.branchId === x.id && m.status === 'active').length));
                 return (
-                  <li key={b.id}>
+                  <li key={b.id}><Link to="/branches" className="block hover:opacity-80">
                     <div className="mb-1 flex justify-between text-sm"><span className="text-stone-700">{b.name}</span><span className="font-medium text-royal-950">{n}</span></div>
                     <div className="h-2 rounded-full bg-stone-100"><div className="h-2 rounded-full bg-gold-400" style={{ width: `${(n / max) * 100}%` }} /></div>
-                  </li>
+                  </Link></li>
                 );
               })}
             </ul>
           </Card>
         )}
-        {can(role, 'reports.view') && <ReportsWidget />}
-        {can(role, 'cells.view') && <CellsWidget />}
         {can(role, 'members.list') && <Birthdays />}
+      </div>
+
+      <h2 className="mb-3 mt-8 font-display text-lg font-bold text-royal-950">Everything in TOGG</h2>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {modules.map((n) => (
+          <Link key={n.to} to={n.to} className="flex items-center gap-3 rounded-2xl border border-stone-200 bg-white p-3 text-sm font-medium text-stone-700 transition hover:border-royal-300 hover:text-royal-800">
+            <span className="rounded-xl bg-royal-50 p-2 text-royal-600">{n.icon}</span>{n.label}
+          </Link>
+        ))}
       </div>
     </div>
   );
 }
 
-function GivingStat({ start, end }: { start: string; end: string }) {
-  const { scope } = useData();
-  const { gifts } = useGifts(scope, start, end);
-  const total = gifts.reduce((t, g) => t + g.amount, 0);
-  return <Stat label={`Giving · ${MONTHS[new Date().getMonth()]}`} value={money(total)} icon={<HandCoins className="h-4 w-4" />} sub={`${gifts.length} records`} />;
+/** Money this month across all accounts → Accounts & expenses. */
+function MoneyTile() {
+  const m = useMonthMoney();
+  return <Tile to="/expenses" label={`Money · ${MONTHS[new Date().getMonth()]}`} value={m ? money(m.balance) : '…'} icon={<Wallet className="h-4 w-4" />} tone="emerald" sub={m ? `in ${money(m.in)} · out ${money(m.out)}` : 'loading'} />;
 }
-
-function GivingBreakdown({ start, end }: { start: string; end: string }) {
-  const { scope } = useData();
-  const { gifts } = useGifts(scope, start, end);
-  const total = gifts.reduce((t, g) => t + g.amount, 0);
-  const rows = useMemo(() => {
-    const m = new Map<string, number>();
-    gifts.forEach((g) => m.set(g.type, (m.get(g.type) || 0) + g.amount));
-    return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  }, [gifts]);
+function useMonthMoney() {
+  const remit = useSettingsDoc<RemitSettings>('remittance', DEFAULT_REMIT);
+  const collections = useCollections(); const gifts = useLedgerGifts(); const cellLogs = useCellLogsAll(); const ledger = useLedger(); const expenses = useExpenses();
+  return useMemo(() => {
+    if (!collections || !gifts || !cellLogs || !ledger || !expenses) return null;
+    const mk = monthKey();
+    const b = balances(movements({ collections, gifts, cellLogs, ledger, expenses, remit }), `${mk}-01`, `${mk}-31`);
+    const rows = [...b.values()];
+    return { rows, in: rows.reduce((t, x) => t + x.in, 0), out: rows.reduce((t, x) => t + x.out + x.remit, 0), balance: rows.reduce((t, x) => t + x.balance, 0) };
+  }, [collections, gifts, cellLogs, ledger, expenses, remit]);
+}
+function MoneyWidget() {
+  const m = useMonthMoney();
+  const { label } = useAccounts();
+  const top = (m?.rows ?? []).filter((r) => r.in || r.out).sort((a, b) => b.in - a.in).slice(0, 6);
+  const max = Math.max(1, ...top.map((r) => r.in));
   return (
     <Card className="p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="font-semibold text-stone-900">Giving this month</h2>
-        <Link to="/giving" className="text-xs text-royal-700 hover:underline">Open</Link>
-      </div>
-      {rows.length === 0 ? <p className="text-sm text-stone-400">Nothing recorded yet this month.</p> : (
+      <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold text-stone-900">Money this month</h2><Link to="/expenses" className="text-xs text-royal-700 hover:underline">Accounts</Link></div>
+      {!m ? <p className="text-sm text-stone-400">Loading…</p> : top.length === 0 ? <p className="text-sm text-stone-400">Nothing recorded yet this month. <Link className="underline" to="/service-finance">Record a service collection</Link>.</p> : (
         <ul className="space-y-3">
-          {rows.map(([t, v]) => (
-            <li key={t}>
-              <div className="mb-1 flex justify-between text-sm"><span className="text-stone-700">{labelOf(GIVING_TYPES, t as never)}</span><span className="font-medium">{money(v)}</span></div>
-              <div className="h-2 rounded-full bg-stone-100"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${(v / total) * 100}%` }} /></div>
-            </li>
+          {top.map((r) => (
+            <li key={r.account}><Link to="/expenses" className="block hover:opacity-80">
+              <div className="mb-1 flex justify-between text-sm"><span className="text-stone-700">{label(r.account)}</span><span className="font-medium">{money(r.in)}{r.out ? <span className="text-xs text-red-600"> −{money(r.out)}</span> : null}</span></div>
+              <div className="h-2 rounded-full bg-stone-100"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${(r.in / max) * 100}%` }} /></div>
+            </Link></li>
           ))}
         </ul>
       )}
+      <div className="mt-4 flex flex-wrap gap-3 text-xs"><Link className="text-royal-700 underline" to="/tithe-tally">Tithe tally</Link><Link className="text-royal-700 underline" to="/giving">Giving</Link><Link className="text-royal-700 underline" to="/service-finance">Weekly report</Link></div>
+    </Card>
+  );
+}
+function ProjectsWidget({ projects }: { projects: Project[] }) {
+  return (
+    <Card className="p-5">
+      <div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold text-stone-900"><Hammer className="h-4 w-4 text-gold-600" /> Projects</h2><Link to="/projects" className="text-xs text-royal-700 hover:underline">All projects</Link></div>
+      <ul className="space-y-3">
+        {projects.filter((p) => p.status === 'active').slice(0, 4).map((p) => {
+          const pct = p.goal ? Math.min(100, Math.round((p.raised / p.goal) * 100)) : 0;
+          return (
+            <li key={p.id}><Link to={`/projects/${p.id}`} className="block hover:opacity-80">
+              <div className="mb-1 flex justify-between text-sm"><span className="text-stone-700">{p.title}</span><span className="font-medium">{pct}%</span></div>
+              <div className="h-2 rounded-full bg-stone-100"><div className="h-2 rounded-full bg-gold-500" style={{ width: `${pct}%` }} /></div>
+            </Link></li>
+          );
+        })}
+      </ul>
     </Card>
   );
 }
@@ -196,7 +259,7 @@ function Birthdays() {
         <ul className="max-h-60 space-y-2 overflow-y-auto">
           {list.map((b) => (
             <li key={b.id} className={`flex items-center justify-between rounded-lg px-2 py-1 text-sm ${b.day === todayN ? 'bg-gold-50 font-medium text-gold-800' : 'text-stone-700'}`}>
-              <span>{b.name}</span><span className="text-xs text-stone-500">{b.day === todayN ? 'Today!' : `${b.day} ${MONTHS[new Date().getMonth()].slice(0, 3)}`}</span>
+              <Link to={`/members/${b.id}`} className="hover:underline">{b.name}</Link><span className="text-xs text-stone-500">{b.day === todayN ? 'Today!' : `${b.day} ${MONTHS[new Date().getMonth()].slice(0, 3)}`}</span>
             </li>
           ))}
         </ul>
@@ -259,28 +322,27 @@ function ReportsWidget() {
 }
 
 function CellsWidget() {
-  const { profile } = useAuth();
-  const { scope, members } = useData();
-  const { cells, ids } = useMyCells();
+  const { cells } = useMyCells();
   const month = monthKey();
-  const now = new Date();
-  const reports = useCellReports(profile?.branchId ?? scope, `${month}-01`, isoDate(new Date(now.getFullYear(), now.getMonth() + 1, 0)), ids);
-  const mine = new Set(cells.map((c) => c.id));
-  const rs = reports.filter((r) => mine.has(r.cellId));
-  const ft = rs.reduce((t, r) => t + r.firstTimers, 0);
-  const cv = rs.reduce((t, r) => t + r.newConverts, 0);
-  const joined = members.filter((m) => m.source === 'cell' && m.joinedAt.startsWith(month) && !!m.cellId && mine.has(m.cellId)).length;
+  const [logs, setLogs] = useState<Record<string, CellLog | null>>({});
+  useEffect(() => {
+    const un = cells.slice(0, 40).map((c) => onSnapshot(doc(db, 'cellLogs', logId(c.id, month)), (d) => setLogs((x) => ({ ...x, [c.id]: d.exists() ? (d.data() as CellLog) : null })), () => {}));
+    return () => un.forEach((u) => u());
+  }, [cells, month]);
+  const rows = cells.map((c) => ({ c, t: logs[c.id] ? logTotals(logs[c.id]!) : null }));
+  const sum = rows.reduce((a, { t }) => ({ meetings: a.meetings + (t?.meetings ?? 0), att: a.att + (t?.attendanceTotal ?? 0), ucv: a.ucv + (t?.UCV ?? 0), offering: a.offering + (t?.offering ?? 0) }), { meetings: 0, att: 0, ucv: 0, offering: 0 });
   return (
     <Card className="p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="flex items-center gap-2 font-semibold text-stone-900"><Home className="h-4 w-4 text-gold-600" /> Cell growth · {MONTHS[now.getMonth()]}</h2>
-        <Link to="/cells" className="text-xs text-royal-700 hover:underline">Open</Link>
+      <div className="mb-4 flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold text-stone-900"><Home className="h-4 w-4 text-gold-600" /> Cells · {monthLabel(month)}</h2><Link to="/cells" className="text-xs text-royal-700 hover:underline">Open</Link></div>
+      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
+        <div className="rounded-xl bg-royal-50 py-2"><div className="font-display text-lg font-bold text-royal-800">{sum.meetings}</div><div className="text-[11px] text-stone-500">meetings</div></div>
+        <div className="rounded-xl bg-gold-50 py-2"><div className="font-display text-lg font-bold text-gold-700">{sum.att}</div><div className="text-[11px] text-stone-500">total attendance</div></div>
+        <div className="rounded-xl bg-emerald-50 py-2"><div className="font-display text-lg font-bold text-emerald-700">{sum.ucv}</div><div className="text-[11px] text-stone-500">new converts</div></div>
       </div>
-      <ul className="space-y-2 text-sm">
-        <li className="flex justify-between"><span className="text-stone-600">Meetings held</span><b>{rs.length} <span className="font-normal text-stone-400">/ {cells.length} cells</span></b></li>
-        <li className="flex justify-between"><span className="text-stone-600">First-timers</span><b className="text-gold-700">{ft}</b></li>
-        <li className="flex justify-between"><span className="text-stone-600">New converts</span><b className="text-royal-700">{cv}</b></li>
-        <li className="flex justify-between"><span className="flex items-center gap-1 text-stone-600"><Sprout className="h-3.5 w-3.5 text-emerald-600" /> Added to church</span><b className="text-emerald-700">{joined}</b></li>
+      <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">
+        {rows.map(({ c, t }) => (
+          <li key={c.id}><Link to={`/cells/${c.id}`} className="flex justify-between rounded-lg px-2 py-1 hover:bg-stone-50"><span className="text-stone-700">{c.name}</span>{t ? <span className="text-xs text-stone-500">{t.meetings} mtg · {t.attendanceTotal} att.</span> : <span className="text-xs text-amber-600">log book not filled</span>}</Link></li>
+        ))}
       </ul>
     </Card>
   );

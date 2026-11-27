@@ -1,153 +1,198 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { collection, doc, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
-import { Download, Plus, Receipt } from 'lucide-react';
-import { ExpenseEditor, LineBalanceTable, expenseProblems } from '../components/Finance';
-import { Button, Card, Empty, Field, Modal, PageHeader, Select, Spinner, Stat, cx, errorText, useToast } from '../components/ui';
+import { deleteDoc, doc } from 'firebase/firestore';
+import { ArrowDownLeft, Download, Plus, Receipt, Scale, Trash2, Wallet } from 'lucide-react';
+import { BudgetForm, ExpenseForm, MoneyForm } from '../components/AccountForms';
+import { Badge, Button, Card, Empty, PageHeader, Select, Spinner, Stat, cx, errorText, useToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { ALL, useData } from '../context/DataContext';
-import { COLLECTION_LINES, DEFAULT_REMIT, lineBalances, lineLabel, summarize, type RemitSettings } from '../lib/collections';
+import { DEFAULT_REMIT, type RemitSettings } from '../lib/collections';
 import { downloadExcel } from '../lib/csv';
 import { db } from '../lib/firebase';
 import { monthKey, monthLabel, money, prettyDate, shiftMonth } from '../lib/format';
+import { balances, movements, useAccounts, useBudgets, useCellLogsAll, useCollections, useExpenses, useGifts, useLedger, type Budget, type Movement } from '../lib/ledger';
 import { can } from '../lib/roles';
 import { useSettingsDoc } from '../lib/settings';
-import type { Collection, Expense } from '../lib/types';
-import { cleanExpenses } from './ServiceFinance';
 
-/** All expenses and offerings of the month, and where every expense was taken from. */
+type Tab = 'balances' | 'expenses' | 'money' | 'budgets' | 'statement';
+const n2 = (v: number) => v.toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const monthEnd = (m: string) => { const [y, mo] = m.split('-').map(Number); return `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2, '0')}`; };
+
+/** Every account the church keeps money in: what came in, what went out, and what is left. */
 export default function Expenses() {
   const { profile } = useAuth();
   const { scope, branchName } = useData();
+  const toast = useToast();
   const remit = useSettingsDoc<RemitSettings>('remittance', DEFAULT_REMIT);
+  const { accounts, label } = useAccounts();
   const canWrite = can(profile?.role, 'giving.write');
-  const branch = profile?.branchId ?? scope;
   const [month, setMonth] = useState(monthKey());
-  const [items, setItems] = useState<Collection[] | null>(null);
-  const [source, setSource] = useState('');
-  const [adding, setAdding] = useState(false);
-  useEffect(() => {
-    const base = collection(db, 'collections');
-    const q = branch === ALL ? query(base, where('date', '>=', `${month}-01`), where('date', '<=', `${month}-31`)) : query(base, where('branchId', '==', branch));
-    return onSnapshot(q, (s) => setItems(s.docs.map((d) => ({ id: d.id, ...d.data() }) as Collection).filter((c) => c.date.startsWith(month)).sort((a, b) => b.date.localeCompare(a.date))), () => setItems([]));
-  }, [branch, month]);
+  const [tab, setTab] = useState<Tab>('balances');
+  const [account, setAccount] = useState('');
+  const [form, setForm] = useState<null | 'expense' | 'money' | 'opening' | 'budget'>(null);
+  const [editBudget, setEditBudget] = useState<Budget | null>(null);
+  const collections = useCollections(); const gifts = useGifts(); const cellLogs = useCellLogsAll(); const ledger = useLedger(); const expenses = useExpenses(); const budgets = useBudgets();
+  const loading = !collections || !gifts || !cellLogs || !ledger || !expenses;
+  const moves = useMemo(() => movements({ collections, gifts, cellLogs, ledger, expenses, remit }), [collections, gifts, cellLogs, ledger, expenses, remit]);
+  const start = `${month}-01`, end = monthEnd(month);
+  const bal = useMemo(() => balances(moves, start, end), [moves, start, end]);
+  const rows = accounts.map((a) => ({ a, b: bal.get(a.key) })).filter((x) => x.b && (x.b.broughtForward || x.b.in || x.b.out || x.b.remit || x.b.adjust || x.b.balance));
+  // accounts that appear in the records but are not in the list (old or removed)
+  [...bal.keys()].filter((k) => !accounts.some((a) => a.key === k)).forEach((k) => rows.push({ a: { key: k, label: label(k), group: 'Your accounts' }, b: bal.get(k) }));
+  const tot = rows.reduce((t, { b }) => ({ bf: t.bf + b!.broughtForward, in: t.in + b!.in, remit: t.remit + b!.remit, out: t.out + b!.out, adjust: t.adjust + b!.adjust, bal: t.bal + b!.balance }), { bf: 0, in: 0, remit: 0, out: 0, adjust: 0, bal: 0 });
+  const period = moves.filter((m) => m.date >= start && m.date <= end && (!account || m.account === account)).sort((a, b) => b.date.localeCompare(a.date));
+  const outs = period.filter((m) => m.kind === 'out');
+  const ins = (ledger ?? []).filter((e) => e.date >= start && e.date <= end && (!account || e.account === account)).sort((a, b) => b.date.localeCompare(a.date));
+  const ownExpenses = (expenses ?? []).filter((e) => e.date >= start && e.date <= end && (!account || e.account === account)).sort((a, b) => b.date.localeCompare(a.date));
+  const monthBudgets = (budgets ?? []).filter((b) => b.month === month);
 
-  const expenses = useMemo(() => (items ?? []).flatMap((c) => (c.expenses ?? []).map((e) => ({ c, e }))).filter((x) => !source || (x.e.source ?? '') === source), [items, source]);
-  // Every offering across the month: collected, 30%, expenses, left.
-  const offerings = useMemo(() => {
-    const m = new Map<string, { label: string; collected: number; remit: number; expenses: number; left: number }>();
-    (items ?? []).forEach((c) => lineBalances(c, remit).forEach((r) => {
-      const t = m.get(r.key) ?? { label: r.label, collected: 0, remit: 0, expenses: 0, left: 0 };
-      t.collected += r.collected; t.remit += r.remit; t.expenses += r.expenses; t.left += r.left; m.set(r.key, t);
-    }));
-    return [...m.entries()];
-  }, [items, remit]);
-  const totals = (items ?? []).reduce((t, c) => { const s = summarize(c, remit); return { income: t.income + s.income, remit: t.remit + s.remit, expenses: t.expenses + s.expenses, balance: t.balance + s.balance }; }, { income: 0, remit: 0, expenses: 0, balance: 0 });
-
+  async function remove(col: 'expenses' | 'ledger', id: string) {
+    if (!confirm('Delete this entry?')) return;
+    try { await deleteDoc(doc(db, col, id)); } catch (e) { toast('err', errorText(e)); }
+  }
   function exportXlsx() {
-    downloadExcel(`togg-expenses-${month}.xlsx`, [
-      { name: 'Expenses', rows: expenses.map(({ c, e }) => ({ Date: e.date || c.date, Service: c.title || c.serviceType, 'Service date': c.date, Branch: branchName(c.branchId), Expense: e.item, 'Taken from': lineLabel(e.source), Amount: e.amount, Details: e.details ?? '', 'Paid to': e.paidTo ?? '', 'Approved by': e.approvedBy ?? '' })) },
-      { name: 'Offerings', rows: offerings.map(([, o]) => ({ Offering: o.label, Collected: o.collected, [remit.label || `${remit.rate}%`]: o.remit, Expenses: o.expenses, Left: o.left })) },
+    downloadExcel(`togg-accounts-${month}.xlsx`, [
+      { name: 'Balances', rows: rows.map(({ a, b }) => ({ Account: a.label, Group: a.group, 'Brought forward': b!.broughtForward, 'Money in': b!.in, [remit.label || '30%']: b!.remit, Expenses: b!.out, Adjustments: b!.adjust, Balance: b!.balance })) },
+      { name: 'Movements', rows: period.map((m) => ({ Date: m.date, Account: label(m.account), What: m.what, In: m.kind === 'in' ? m.amount : '', Out: m.kind === 'out' || m.kind === 'remit' ? m.amount : '', Adjustment: m.kind === 'adjust' ? m.amount : '', Branch: branchName(m.branchId) })) },
     ]);
   }
+  const tabs: [Tab, string][] = [['balances', 'Balances'], ['expenses', 'Expenses'], ['money', 'Money in & adjustments'], ['budgets', 'Budgets'], ['statement', 'Statement']];
 
   return (
     <div>
-      <PageHeader title="Expenses & offerings" subtitle={`${monthLabel(month)} · ${branch === ALL ? 'all branches' : branchName(branch)}`}
+      <PageHeader title="Accounts & expenses" subtitle={`${monthLabel(month)} · ${(profile?.branchId ?? scope) === ALL ? 'all branches' : branchName(profile?.branchId ?? scope)}`}
         actions={<>
           <Button variant="outline" onClick={exportXlsx}><Download className="h-4 w-4" /> Excel</Button>
-          {canWrite && <Button variant="gold" onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Add expense</Button>}
+          {canWrite && <Button variant="outline" onClick={() => setForm('money')}><ArrowDownLeft className="h-4 w-4" /> Money in / adjust</Button>}
+          {canWrite && <Button variant="gold" onClick={() => setForm('expense')}><Plus className="h-4 w-4" /> Record expense</Button>}
         </>} />
-      <Card className="mb-6 flex flex-wrap items-center gap-2 p-3">
-        <Button variant="ghost" size="sm" onClick={() => setMonth(shiftMonth(month, -1))}>‹</Button>
-        <span className="text-sm font-medium">{monthLabel(month)}</span>
-        <Button variant="ghost" size="sm" onClick={() => setMonth(shiftMonth(month, 1))}>›</Button>
-        <Select className="!w-auto" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Taken from">
-          <option value="">From every offering</option>
-          {COLLECTION_LINES.map((l) => <option key={l.key} value={l.key}>Only from {l.label}</option>)}
+      <Card className="mb-4 flex flex-wrap items-center gap-2 p-3">
+        <Button variant="ghost" size="sm" onClick={() => setMonth(shiftMonth(month, -1))} aria-label="Previous month">‹</Button>
+        <span className="min-w-32 text-center text-sm font-medium">{monthLabel(month)}</span>
+        <Button variant="ghost" size="sm" onClick={() => setMonth(shiftMonth(month, 1))} aria-label="Next month">›</Button>
+        <Select className="!w-auto" value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Account filter">
+          <option value="">All accounts</option>
+          {accounts.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
         </Select>
+        {canWrite && <Button size="sm" variant="ghost" onClick={() => setForm('opening')}><Scale className="h-4 w-4" /> Set an opening balance</Button>}
       </Card>
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Collected" value={money(totals.income)} />
-        <Stat label={remit.label || `${remit.rate}%`} value={money(totals.remit)} />
-        <Stat label="Expenses" value={money(totals.expenses)} icon={<Receipt className="h-4 w-4" />} sub={`${expenses.length} item(s)${source ? ` from ${lineLabel(source)}` : ''}`} />
-        <Stat label="Left" value={money(totals.balance)} />
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Brought forward" value={money(tot.bf)} icon={<Wallet className="h-4 w-4" />} />
+        <Stat label="Money in" value={money(tot.in)} />
+        <Stat label={`Expenses + ${remit.label || '30%'}`} value={money(tot.out + tot.remit)} icon={<Receipt className="h-4 w-4" />} sub={`${money(tot.remit)} ${remit.label || '30%'}`} />
+        <Stat label="Balance (all accounts)" value={money(tot.bal)} sub={tot.adjust ? `incl. ${money(tot.adjust)} adjustments` : undefined} />
       </div>
-      <Card className="mb-6">
-        <div className="border-b border-stone-100 px-5 py-3"><h2 className="font-semibold text-stone-900">Expenses</h2></div>
-        {!items ? <Spinner /> : expenses.length === 0 ? <Empty icon={<Receipt />} title="No expenses this month">{canWrite && 'Use “Add expense” and choose the service and offering the money came from.'}</Empty> : (
-          <ul className="divide-y divide-stone-100">
-            {expenses.map(({ c, e }, i) => (
-              <li key={`${c.id}-${i}`}>
-                <Link to={`/service-finance/${c.id}`} className="flex flex-wrap items-start gap-3 px-5 py-3 text-sm hover:bg-stone-50/70">
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium text-stone-900">{e.item}</div>
-                    <div className="text-xs text-stone-500">{prettyDate(e.date || c.date)} · from <b className="text-stone-700">{lineLabel(e.source)}</b> of {c.title || c.serviceType} ({prettyDate(c.date)}){branch === ALL && ` · ${branchName(c.branchId)}`}{e.paidTo && ` · paid to ${e.paidTo}`}</div>
-                    {e.details && <div className="mt-0.5 text-xs text-stone-600">{e.details}</div>}
-                  </div>
-                  <span className="font-semibold text-red-600">{money(e.amount)}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-      <Card>
-        <div className="border-b border-stone-100 px-5 py-3"><h2 className="font-semibold text-stone-900">Offerings this month</h2><p className="text-xs text-stone-500">Collected − {remit.label || `${remit.rate}%`} − expenses taken from it = left</p></div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs uppercase tracking-wide text-stone-500">{['Offering', 'Collected', remit.label || `${remit.rate}%`, 'Expenses', 'Left'].map((h, i) => <th key={h} className={cx('px-5 py-2 font-medium', i > 0 && 'text-right')}>{h}</th>)}</tr></thead>
-            <tbody>
-              {offerings.map(([k, o]) => (
-                <tr key={k} className="cursor-pointer border-t border-stone-100 hover:bg-stone-50/70" onClick={() => setSource(k)}>
-                  <td className="px-5 py-2">{o.label}</td>
-                  {[o.collected, o.remit, o.expenses, o.left].map((v, i) => <td key={i} className={cx('px-5 py-2 text-right tabular-nums', i === 3 && (v < 0 ? 'font-semibold text-red-600' : 'font-semibold text-emerald-700'))}>{v.toLocaleString('en-GH', { minimumFractionDigits: 2 })}</td>)}
+      <div className="mb-4 flex flex-wrap gap-1 rounded-2xl border border-stone-200 bg-white p-1">
+        {tabs.map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={cx('rounded-xl px-4 py-2 text-sm font-medium', tab === k ? 'bg-royal-800 text-white' : 'text-stone-600 hover:bg-stone-100')}>{l}</button>)}
+      </div>
+      {loading ? <Spinner /> : tab === 'balances' ? (
+        <Card>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-stone-100 text-left text-xs uppercase tracking-wide text-stone-500">
+                {['Account', 'Brought forward', 'Money in', remit.label || '30%', 'Expenses', 'Adjustments', 'Balance'].map((h, i) => <th key={h} className={cx('px-4 py-3 font-medium', i > 0 && 'text-right')}>{h}</th>)}
+              </tr></thead>
+              <tbody>
+                {rows.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-stone-500">No money recorded yet. Record service collections, cell offerings, or use “Money in / adjust”.</td></tr>}
+                {rows.map(({ a, b }) => (
+                  <tr key={a.key} className="cursor-pointer border-b border-stone-50 hover:bg-stone-50/70" onClick={() => { setAccount(a.key); setTab('statement'); }}>
+                    <td className="px-4 py-2.5"><div className="font-medium text-stone-900">{a.label}</div><div className="text-[11px] text-stone-400">{a.group}{b!.openedOn && ` · opening balance from ${prettyDate(b!.openedOn)}`}</div></td>
+                    {[b!.broughtForward, b!.in, b!.remit, b!.out, b!.adjust].map((v, i) => <td key={i} className={cx('px-4 py-2.5 text-right tabular-nums', (i === 2 || i === 3) && v !== 0 && 'text-red-600')}>{v ? n2(v) : '—'}</td>)}
+                    <td className={cx('px-4 py-2.5 text-right font-semibold tabular-nums', b!.balance < 0 ? 'text-red-600' : 'text-emerald-700')}>{n2(b!.balance)}</td>
+                  </tr>
+                ))}
+                <tr className="bg-royal-950 text-white">
+                  <td className="px-4 py-2.5 font-semibold">TOTAL</td>
+                  {[tot.bf, tot.in, tot.remit, tot.out, tot.adjust, tot.bal].map((v, i) => <td key={i} className="px-4 py-2.5 text-right font-semibold tabular-nums">{n2(v)}</td>)}
                 </tr>
+              </tbody>
+            </table>
+          </div>
+          <p className="px-4 py-3 text-xs text-stone-500">Tap an account to see its statement. Below zero is allowed — it shows money spent that is not yet recorded as received. Put old balances right with “Set an opening balance”.</p>
+        </Card>
+      ) : tab === 'expenses' ? (
+        <Card>
+          {outs.length === 0 ? <Empty icon={<Receipt />} title="No expenses this month">{canWrite && 'Use “Record expense” and choose the account the money came from.'}</Empty> : (
+            <ul className="divide-y divide-stone-100">
+              {outs.map((m, i) => {
+                const own = ownExpenses.find((e) => e.date === m.date && e.item === m.what && Number(e.amount) === m.amount && e.account === m.account);
+                return (
+                  <li key={i} className="flex flex-wrap items-start gap-3 px-5 py-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-stone-900">{m.what}{own?.category && <Badge color="gray">{own.category}</Badge>}</div>
+                      <div className="text-xs text-stone-500">{prettyDate(m.date)} · from <b className="text-stone-700">{label(m.account)}</b>{own?.paidTo && ` · paid to ${own.paidTo}`}{own?.approvedBy && ` · approved by ${own.approvedBy}`}{m.link && <> · <Link className="underline" to={m.link}>service</Link></>}</div>
+                      {own?.details && <div className="mt-0.5 text-xs text-stone-600">{own.details}</div>}
+                    </div>
+                    <span className="font-semibold text-red-600">{money(m.amount)}</span>
+                    {own && canWrite && <button onClick={() => remove('expenses', own.id)} className="text-stone-300 hover:text-red-600" aria-label="Delete expense"><Trash2 className="h-4 w-4" /></button>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      ) : tab === 'money' ? (
+        <Card>
+          {ins.length === 0 ? <Empty icon={<ArrowDownLeft />} title="Nothing recorded by hand this month">Service collections, cell offerings and Giving records are counted automatically. Use “Money in / adjust” for anything else, opening balances, corrections and transfers.</Empty> : (
+            <ul className="divide-y divide-stone-100">
+              {ins.map((e) => (
+                <li key={e.id} className="flex items-center gap-3 px-5 py-3 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-stone-900">{e.kind === 'opening' ? 'Opening balance' : e.kind === 'income' ? `Received${e.from ? ` from ${e.from}` : ''}` : e.transferId ? 'Transfer' : 'Adjustment'} · {label(e.account)}</div>
+                    <div className="text-xs text-stone-500">{prettyDate(e.date)}{e.note && ` · ${e.note}`}{e.byName && ` · by ${e.byName}`}</div>
+                  </div>
+                  <span className={cx('font-semibold', e.amount < 0 ? 'text-red-600' : 'text-emerald-700')}>{e.kind === 'opening' ? '= ' : e.amount > 0 ? '+' : ''}{money(e.amount)}</span>
+                  {canWrite && <button onClick={() => remove('ledger', e.id)} className="text-stone-300 hover:text-red-600" aria-label="Delete entry"><Trash2 className="h-4 w-4" /></button>}
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </Card>
-      {adding && items && <AddExpense services={items} remit={remit} onClose={() => setAdding(false)} />}
+            </ul>
+          )}
+        </Card>
+      ) : tab === 'budgets' ? (
+        <Card>
+          <div className="flex items-center justify-between border-b border-stone-100 px-5 py-3"><h2 className="font-semibold text-stone-900">Budgets · {monthLabel(month)}</h2>{canWrite && <Button size="sm" onClick={() => setForm('budget')}><Plus className="h-4 w-4" /> Budget</Button>}</div>
+          {monthBudgets.length === 0 ? <p className="px-5 py-6 text-sm text-stone-500">No budgets for this month.</p> : (
+            <ul className="divide-y divide-stone-100">
+              {monthBudgets.map((b) => {
+                const spent = moves.filter((m) => m.account === b.account && m.kind === 'out' && m.date >= start && m.date <= end).reduce((t, m) => t + m.amount, 0);
+                const pct = b.amount ? Math.min(100, Math.round((spent / b.amount) * 100)) : 0;
+                return (
+                  <li key={b.id} className="cursor-pointer px-5 py-3 text-sm hover:bg-stone-50/70" onClick={() => canWrite && setEditBudget(b)}>
+                    <div className="flex justify-between"><b>{label(b.account)}</b><span>{money(spent)} of {money(b.amount)}</span></div>
+                    <div className="mt-1.5 h-2 rounded-full bg-stone-100"><div className={cx('h-2 rounded-full', spent > b.amount ? 'bg-red-500' : 'bg-emerald-500')} style={{ width: `${pct}%` }} /></div>
+                    <div className="mt-1 text-xs text-stone-500">{b.items.map((x) => `${x.item} ${money(x.amount)}`).join(' · ')}</div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+      ) : (
+        <Statement moves={period} label={label} account={account} />
+      )}
+      {form === 'expense' && <ExpenseForm accounts={accounts} moves={moves} onClose={() => setForm(null)} />}
+      {(form === 'money' || form === 'opening') && <MoneyForm accounts={accounts} moves={moves} mode={form === 'opening' ? 'opening' : 'income'} onClose={() => setForm(null)} />}
+      {(form === 'budget' || editBudget) && <BudgetForm accounts={accounts} budget={editBudget} month={month} onClose={() => { setForm(null); setEditBudget(null); }} />}
     </div>
   );
 }
 
-/** Add an expense to a service: choose the service, then the offering the money is taken from. */
-function AddExpense({ services, remit, onClose }: { services: Collection[]; remit: RemitSettings; onClose: () => void }) {
-  const toast = useToast();
-  const { branchName, scope } = useData();
-  const [serviceId, setServiceId] = useState(services[0]?.id ?? '');
-  const [e, setE] = useState<Expense>({ item: '', amount: 0, source: '', details: '', paidTo: '', approvedBy: '' });
-  const [busy, setBusy] = useState(false);
-  const c = services.find((x) => x.id === serviceId);
-  const withNew = c ? { ...c, expenses: [...(c.expenses ?? []), e] } : null;
-  async function save(ev: FormEvent) {
-    ev.preventDefault();
-    if (!c || !withNew) return;
-    const list = cleanExpenses(withNew.expenses, c.date);
-    const problem = (!e.item.trim() || !(e.amount > 0)) ? 'Enter what it was for and the amount.' : expenseProblems({ ...c, expenses: list }, remit);
-    if (problem) { toast('err', problem); return; }
-    setBusy(true);
-    try { await updateDoc(doc(db, 'collections', c.id), { expenses: list, updatedAt: serverTimestamp() }); toast('ok', 'Expense saved.'); onClose(); }
-    catch (err) { toast('err', errorText(err)); setBusy(false); }
-  }
+function Statement({ moves, label, account }: { moves: Movement[]; label: (k: string) => string; account: string }) {
   return (
-    <Modal open onClose={onClose} title="Add expense" wide>
-      {services.length === 0 ? <p className="text-sm text-stone-600">Record a service collection for this month first (Service finance). Every expense is taken from a service's offerings.</p> : (
-        <form onSubmit={save} className="space-y-4">
-          <Field label="Taken from the money of which service?">
-            <Select value={serviceId} onChange={(x) => { setServiceId(x.target.value); setE({ ...e, source: '' }); }}>
-              {services.map((s) => <option key={s.id} value={s.id}>{prettyDate(s.date)} · {s.title || s.serviceType}{scope === ALL ? ` · ${branchName(s.branchId)}` : ''}</option>)}
-            </Select>
-          </Field>
-          {c && withNew && <>
-            <ExpenseEditor e={e} c={withNew} remit={remit} onChange={setE} />
-            <LineBalanceTable c={withNew} remit={remit} />
-          </>}
-          <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Save expense</Button></div>
-        </form>
+    <Card>
+      <div className="border-b border-stone-100 px-5 py-3"><h2 className="font-semibold text-stone-900">{account ? `Statement · ${label(account)}` : 'All movements'}</h2></div>
+      {moves.length === 0 ? <p className="px-5 py-6 text-sm text-stone-500">Nothing this month.</p> : (
+        <ul className="divide-y divide-stone-100">
+          {moves.map((m, i) => (
+            <li key={i} className="flex items-center gap-3 px-5 py-2.5 text-sm">
+              <div className="min-w-0 flex-1"><div className="text-stone-900">{m.what}</div><div className="text-xs text-stone-500">{prettyDate(m.date)}{!account && ` · ${label(m.account)}`}{m.link && <> · <Link className="underline" to={m.link}>open</Link></>}</div></div>
+              <span className={cx('font-semibold tabular-nums', m.kind === 'in' || (m.kind === 'adjust' && m.amount > 0) ? 'text-emerald-700' : m.kind === 'opening' ? 'text-royal-700' : 'text-red-600')}>
+                {m.kind === 'in' ? '+' : m.kind === 'opening' ? '= ' : m.kind === 'adjust' ? (m.amount > 0 ? '+' : '') : '−'}{money(m.kind === 'adjust' ? m.amount : m.amount)}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
-    </Modal>
+    </Card>
   );
 }
